@@ -183,7 +183,9 @@ jobs:
 
           flatpak install --user -y --noninteractive /tmp/smoke.flatpakref
           flatpak info --user io.github.marcomsousa.Imprint//stable
-          flatpak run io.github.marcomsousa.Imprint --test-print 2>&1 | grep -q "Usage: imprint --test-print"
+          SMOKE_OUT="$(flatpak run io.github.marcomsousa.Imprint --test-print 2>&1 || true)"
+          echo "$SMOKE_OUT"
+          grep -q "Usage: imprint --test-print" <<<"$SMOKE_OUT"
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3

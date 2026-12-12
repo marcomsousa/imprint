@@ -769,15 +769,15 @@
   {
     "type": "archive",
     "archive-type": "tar-gzip",
-    "url": "https://static.crates.io/crates/target-lexicon/target-lexicon-0.13.5.crate",
-    "sha256": "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca",
-    "dest": "cargo/vendor/target-lexicon-0.13.5"
+    "url": "https://static.crates.io/crates/target-lexicon/target-lexicon-0.13.6.crate",
+    "sha256": "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da",
+    "dest": "cargo/vendor/target-lexicon-0.13.6"
   },
   {
     "type": "inline",
-    "dest": "cargo/vendor/target-lexicon-0.13.5",
+    "dest": "cargo/vendor/target-lexicon-0.13.6",
     "dest-filename": ".cargo-checksum.json",
-    "contents": "{\"files\": {}, \"package\": \"adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca\"}"
+    "contents": "{\"files\": {}, \"package\": \"8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da\"}"
   },
   {
     "type": "archive",

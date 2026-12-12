@@ -27,13 +27,12 @@ jobs:
     steps:
       - name: Install system build dependencies
         run: |
-          dnf install -y \
-            gcc make pkgconf-pkg-config rust cargo clippy \
+          dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+            gcc pkgconf-pkg-config rust cargo clippy \
             'pkgconfig(gtk4)' 'pkgconfig(libadwaita-1)' \
             'pkgconfig(avahi-client)' 'pkgconfig(gnutls)' \
             'pkgconfig(dbus-1)' 'pkgconfig(zlib)' \
-            avahi dbus-daemon \
-            appstream desktop-file-utils curl tar gzip git file python3
+            avahi dbus-daemon git-core python3
 
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -49,6 +48,7 @@ jobs:
         if: steps.cache-libcups.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
+          dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs make curl tar gzip
           curl -fsSL -o /tmp/libcups-3.0.5.tar.gz \
             https://github.com/OpenPrinting/libcups/releases/download/v3.0.5/libcups-3.0.5-source.tar.gz
           echo "ac7518fcdf363f55b2b5962fc9acea9c978ee535b80952b5886804d6a23f9159  /tmp/libcups-3.0.5.tar.gz" | sha256sum -c -
@@ -92,11 +92,6 @@ jobs:
           avahi-daemon -c
           ./tests/mock_ipp_test.sh ./target/release/imprint
 
-      - name: Validate AppStream MetaInfo and Desktop entry
-        run: |
-          appstreamcli validate --pedantic --explain data/io.github.marcomsousa.Imprint.metainfo.xml
-          desktop-file-validate data/io.github.marcomsousa.Imprint.desktop
-
   verify-metadata-and-sources:
     name: Verify Version, Changelog & Cargo Sources
     runs-on: ubuntu-latest
@@ -134,3 +129,10 @@ jobs:
           )
           print(f"Verified version {version} across Cargo.toml, Cargo.lock, MetaInfo, and CHANGELOG.md")
           PY
+
+      - name: Validate AppStream MetaInfo and Desktop entry
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends appstream desktop-file-utils
+          appstreamcli validate --pedantic --explain data/io.github.marcomsousa.Imprint.metainfo.xml
+          desktop-file-validate data/io.github.marcomsousa.Imprint.desktop

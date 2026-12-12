@@ -38,6 +38,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.2.0" date="2026-12-12">
+      <description>
+        <p>Added direct driverless Test Print support using a Cairo diagnostic sheet encoded via libcups 3.0.5 PWG Raster and Apple Raster (URF) over IPP Create-Job/Send-Document (with Print-Job fallback), plus --test-print CLI dry-run and PNG export modes.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-12">
       <description>
         <p>Initial Phase 1 release with IPP/IPPS network printer discovery and live IPP attribute inspection via libcups 3.0.5.</p>

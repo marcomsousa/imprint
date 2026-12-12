@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify release metadata and extract CHANGELOG notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import tomllib
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          assert tag.startswith("v"), f"Tag must start with v: {tag}"
+          ver = tag[1:]
+
+          cargo_ver = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+          assert cargo_ver == ver, f"Cargo.toml version {cargo_ver} != tag {ver}"
+          meta = ET.parse("data/io.github.marcomsousa.Imprint.metainfo.xml").getroot()
+          meta_versions = [el.attrib["version"] for el in meta.findall("./releases/release")]
+          assert ver in meta_versions, f"Version {ver} not found in MetaInfo releases: {meta_versions}"
+
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(
+              rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          m = pattern.search(changelog)
+          assert m, f"Missing ## [{ver}] section in CHANGELOG.md"
+          notes = re.sub(r"\n\[[^\]]+\]: https://.*$", "", m.group(1), flags=re.MULTILINE).strip()
+          Path("/tmp/release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          print(f"Extracted release notes for {tag} ({len(notes)} chars)")
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Imprint $TAG" --notes-file /tmp/release-notes.md
+          else
+            gh release create "$TAG" --title "Imprint $TAG" --notes-file /tmp/release-notes.md
+          fi

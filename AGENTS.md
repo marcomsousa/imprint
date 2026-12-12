@@ -13,10 +13,14 @@
 
 ## Repository Layout
 
-- `src/main.rs`: Application entry point, GTK/Adwaita startup, and headless `--discover-cli` / `--probe <uri>` verification modes.
-- `src/cups.rs`: Safe Rust wrappers over `csrc/cups3_shim.h`, URI normalization, marker/capability helpers, and unit tests.
-- `src/window.rs`: `AdwNavigationSplitView` UI, background worker threads for non-blocking network I/O, ink swatches, IPP capability inspector, and manual IP/URI dialog.
-- `csrc/cups3_shim.h` & `csrc/cups3_shim.c`: C shim around `libcups 3.0.5` (`cups/cups.h`, `cups/dnssd.h`, `cups/http.h`, `cups/ipp.h`).
+- `src/main.rs`: Application entry point, GTK/Adwaita startup, and headless `--discover-cli` / `--probe <uri>` / `--test-print <uri>` verification modes.
+- `src/cups.rs`: Safe Rust wrappers over `csrc/cups3_shim.h`, URI normalization, raster negotiation/submission, marker/capability helpers, and unit tests.
+- `src/test_page.rs`: Cairo vector diagnostic test page renderer, PNG export, `IMPRINT_DRY_RUN` guard, and unit tests.
+- `src/window.rs`: `AdwNavigationSplitView` UI, background worker threads for non-blocking network I/O, ink swatches, IPP capability inspector, Test Print confirmation/toast flow, and manual IP/URI dialog.
+- `csrc/cups3_shim.h` & `csrc/cups3_shim.c`: C shim around `libcups 3.0.5` (`cups/cups.h`, `cups/dnssd.h`, `cups/http.h`, `cups/ipp.h`, `cups/pwg.h`, `cups/raster.h`).
+- `tests/mock_ipp_test.sh`: End-to-end mock IPP integration test harness powered by `libcups` `ippeveprinter`.
+- `.github/`: GitHub Actions CI, Dependabot, Dependabot auto-merge, and tag-triggered release workflows.
+- `CHANGELOG.md`: Semantic release history (`Keep a Changelog` format).
 - `build.rs`: Probes `cups3` via `pkg-config` and compiles `csrc/cups3_shim.c` with `cc`.
 - `data/`: `.desktop`, AppStream `.metainfo.xml`, and `hicolor` scalable + symbolic SVG icons.
 - `io.github.marcomsousa.Imprint.yml`: Local upstream Flatpak development manifest (`--share=network`, `--system-talk-name=org.freedesktop.Avahi`).
@@ -60,6 +64,7 @@
 
 ## Git & Flathub Rules
 
+- **Versioning & Changelog Policy:** Always increment the semantic version in `Cargo.toml`, `Cargo.lock`, and `data/io.github.marcomsousa.Imprint.metainfo.xml`, and record changes in `CHANGELOG.md` before cutting any `vX.Y.Z` release tag.
 - **Never commit or push `PLAN.md`:** `PLAN.md` is excluded via `.git/info/exclude`. Always stage specific files (`git add <files>`) instead of blind `git add -A`.
 - **GitHub Identity:** Use account `marcomsousa` (`Marco Sousa <marcomsousa@gmail.com>`). Never commit, push, or open PRs without explicit user confirmation.
 - **Flathub Generative AI Policy:** `io.github.marcomsousa.Imprint.yml` is strictly for local/upstream development. Any future Flathub submission manifest, patches, and PR descriptions must be authored manually by a human without AI assistance, and AI assistance in upstream source/docs must be disclosed in the submission.

@@ -464,11 +464,11 @@ impl ImprintWindow {
             let Some(entry) = printers.get(idx) else {
                 return;
             };
-            if !force_refresh {
-                if let Some(details) = &entry.details {
-                    self.render_details(&entry.discovered, details);
-                    return;
-                }
+            if !force_refresh
+                && let Some(details) = &entry.details
+            {
+                self.render_details(&entry.discovered, details);
+                return;
             }
             entry.discovered.clone()
         };

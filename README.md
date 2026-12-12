@@ -2,14 +2,15 @@
 
 Modern GTK4 + Libadwaita desktop application for direct, driverless IPP/IPPS network printer discovery and printing, powered by **libcups 3.0.5** and **Rust (`gtk4-rs`)**.
 
-## Current Status — Phase 1: Network Discovery & IPP Inspection
-
-Phase 1 focuses on discovering IPP/IPPS printers on the local network and inspecting their real IPP capabilities without relying on legacy PPD files or a local CUPS 2.x daemon:
+## Features
 
 - **DNS-SD Discovery (`libcups 3.0.5`):** Discovers `_ipps._tcp` and `_ipp._tcp` printers via Avahi/mDNS, deduplicates multi-interface IPv4/IPv6 advertisements by UUID, and prefers `ipps://` with automatic `ipp://` fallback.
 - **Live IPP Capability Probing (`Get-Printer-Attributes`):** Queries model, firmware, resolved IP address, live state, ink/toner marker levels and colors, supported document formats (`image/pwg-raster`, `image/urf`, `image/jpeg`, `application/pdf`), PWG Raster & printer resolutions, color modes (including `auto` and `auto-monochrome`), duplex modes, print qualities, and media types.
+- **Direct Driverless Test Print (`0.2.0`):** Renders a vector diagnostic test page with Cairo and submits it directly as PWG Raster (`image/pwg-raster`) or Apple Raster (`image/urf`) via IPP `Create-Job`/`Send-Document` (with `Print-Job` fallback), without PPDs or a host CUPS daemon.
 - **Manual IP / URI Lookup:** Add and probe any printer directly by IP address, hostname, or `ipp(s)://` URI.
-- **Headless CLI Verification Mode:** Run `--discover-cli` or `--probe <uri>` to inspect discovery and IPP attributes directly from the terminal.
+- **Headless CLI Verification Mode:** Run `--discover-cli`, `--probe <uri>`, or `--test-print <uri> [--dry-run] [--save-png <path>]` directly from the terminal.
+
+See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## Building & Running via Flatpak
 
@@ -25,10 +26,12 @@ Run the GUI:
 flatpak run io.github.marcomsousa.Imprint
 ```
 
-Run CLI network discovery inside the sandbox:
+Run CLI network discovery, probing, or dry-run test print inside the sandbox:
 
 ```bash
 flatpak run io.github.marcomsousa.Imprint --discover-cli
+flatpak run io.github.marcomsousa.Imprint --probe 192.168.15.161
+flatpak run io.github.marcomsousa.Imprint --test-print 192.168.15.161 --dry-run
 ```
 
 ## License

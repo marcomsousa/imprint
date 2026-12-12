@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-and-mock-ipp:
+    name: Build, Unit Tests, Clippy & Mock IPP
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+    env:
+      PKG_CONFIG_PATH: /opt/libcups-3.0.5/lib/pkgconfig
+      LD_LIBRARY_PATH: /opt/libcups-3.0.5/lib
+      PATH: /opt/libcups-3.0.5/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    steps:
+      - name: Install system build dependencies
+        run: |
+          dnf install -y \
+            gcc make pkgconf-pkg-config rust cargo clippy \
+            'pkgconfig(gtk4)' 'pkgconfig(libadwaita-1)' \
+            'pkgconfig(avahi-client)' 'pkgconfig(gnutls)' \
+            'pkgconfig(dbus-1)' 'pkgconfig(zlib)' \
+            appstream desktop-file-utils curl tar gzip git file python3
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache libcups 3.0.5
+        id: cache-libcups
+        uses: actions/cache@v4
+        with:
+          path: /opt/libcups-3.0.5
+          key: libcups-3.0.5-fedora-v1
+
+      - name: Build and install libcups 3.0.5
+        if: steps.cache-libcups.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/libcups-3.0.5.tar.gz \
+            https://github.com/OpenPrinting/libcups/releases/download/v3.0.5/libcups-3.0.5-source.tar.gz
+          echo "ac7518fcdf363f55b2b5962fc9acea9c978ee535b80952b5886804d6a23f9159  /tmp/libcups-3.0.5.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/libcups-3.0.5.tar.gz -C /tmp
+          cd /tmp/libcups-3.0.5
+          ./configure \
+            --prefix=/opt/libcups-3.0.5 \
+            --with-dnssd=avahi \
+            --with-tls=gnutls \
+            --with-pdfrip=none
+          make -j"$(nproc)"
+          make install
+          rm -rf /tmp/libcups-3.0.5 /tmp/libcups-3.0.5.tar.gz
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-fedora-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-fedora-cargo-
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Rust unit tests
+        run: cargo test --verbose
+
+      - name: Build release binary
+        run: cargo build --release --verbose
+
+      - name: Run mock IPP integration tests (ippeveprinter)
+        run: ./tests/mock_ipp_test.sh ./target/release/imprint
+
+      - name: Validate AppStream MetaInfo and Desktop entry
+        run: |
+          appstreamcli validate --pedantic --explain data/io.github.marcomsousa.Imprint.metainfo.xml
+          desktop-file-validate data/io.github.marcomsousa.Imprint.desktop
+
+  verify-metadata-and-sources:
+    name: Verify Version, Changelog & Cargo Sources
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify cargo-sources.json matches Cargo.lock
+        run: |
+          python3 build-aux/gen-cargo-sources.py
+          git diff --exit-code build-aux/cargo-sources.json
+
+      - name: Verify version consistency across Cargo, MetaInfo, and CHANGELOG
+        run: |
+          python3 - <<'PY'
+          import re
+          import tomllib
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          cargo = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
+          version = cargo["package"]["version"]
+
+          lock = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
+          lock_versions = [p["version"] for p in lock["package"] if p["name"] == "imprint"]
+          assert lock_versions == [version], f"Cargo.lock imprint version {lock_versions} != {version}"
+
+          meta = ET.parse("data/io.github.marcomsousa.Imprint.metainfo.xml").getroot()
+          releases = [el.attrib["version"] for el in meta.findall("./releases/release")]
+          assert releases and releases[0] == version, f"Top MetaInfo release {releases} != {version}"
+
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          assert re.search(rf"^## \[{re.escape(version)}\]", changelog, re.MULTILINE), (
+              f"Missing ## [{version}] section in CHANGELOG.md"
+          )
+          print(f"Verified version {version} across Cargo.toml, Cargo.lock, MetaInfo, and CHANGELOG.md")
+          PY

@@ -642,6 +642,7 @@ pub fn encode_raster_page(
     Ok(encoded)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn submit_raster_page(
     uri: &str,
     fallback_uri: Option<&str>,
@@ -765,10 +766,10 @@ pub fn normalize_manual_uri(input: &str) -> Result<(String, Option<String>, Stri
 
 fn extract_host(authority_and_path: &str) -> String {
     let authority = authority_and_path.split('/').next().unwrap_or(authority_and_path);
-    if authority.starts_with('[') {
-        if let Some(end) = authority.find(']') {
-            return authority[..=end].to_string();
-        }
+    if authority.starts_with('[')
+        && let Some(end) = authority.find(']')
+    {
+        return authority[..=end].to_string();
     }
     authority.split(':').next().unwrap_or(authority).to_string()
 }

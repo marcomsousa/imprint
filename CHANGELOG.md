@@ -1,0 +1,35 @@
+# Changelog
+
+All notable changes to **Imprint** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-12
+
+### Added
+- **Test Print button** in the printer detail headerbar with an `AdwAlertDialog` confirmation prompt, background IPP job submission, and `AdwToastOverlay` status/error feedback.
+- **Direct driverless raster printing engine** in the `libcups 3.0.5` C shim (`csrc/cups3_shim.c`) and Rust wrappers (`src/cups.rs`):
+  - `imprint_query_raster_config` to negotiate `image/pwg-raster` or `image/urf`, ready/default PWG media (`pwgMediaForPWG`), resolution, color space, and `Create-Job`/`Send-Document` capability.
+  - `imprint_encode_raster_page` for in-memory PWG Raster (`CUPS_RASTER_WRITE_PWG`) and Apple Raster (`CUPS_RASTER_WRITE_APPLE`) encoding via `cupsRasterOpenIO`.
+  - `imprint_submit_raster_page` supporting IPP `Create-Job` + `Send-Document` with automatic `Print-Job` fallback.
+- **Cairo vector diagnostic test page** (`src/test_page.rs`) featuring corner alignment crosshairs, printer and negotiated raster diagnostics, CMYK/RGB and 10-step grayscale calibration strips, line-weight and typography samples, reported ink/toner supply levels, and a 100 mm physical scale ruler.
+- **CLI & safety tooling**: `--test-print <uri> [--dry-run] [--save-png <path>]`, `IMPRINT_DRY_RUN=1` environment safety guard, and negotiated test-print summary in `--probe <uri>`.
+- **Automated testing & release infrastructure**: Cairo/raster unit tests, `ippeveprinter` mock IPP integration test suite (`tests/mock_ipp_test.sh`), GitHub Actions CI, Dependabot, Dependabot auto-merge, and tag-triggered GitHub Release workflows.
+
+## [0.1.0] - 2026-12-12
+
+### Added
+- Initial Phase 1 release of **Imprint**, a native GTK4 and Libadwaita desktop application powered by `libcups 3.0.5`.
+- **Network printer discovery** via separate `_ipps._tcp` and `_ipp._tcp` DNS-SD browsers with thread-safe callback queuing, UUID deduplication, and `ipps://` preference with automatic `ipp://` fallback.
+- **Flatpak-aware `.local` mDNS resolution** using `cupsDNSSDQueryNew` (`A`/`AAAA`) over Avahi D-Bus.
+- **Live IPP attribute inspection** (`Get-Printer-Attributes`): model, firmware, resolved IP address, printer state/reasons, ink/toner marker swatches and level bars, document formats, PWG/printer resolutions, URF flags, color modes, duplex modes, print qualities, and media types.
+- **GTK4 + Libadwaita UI** (`AdwNavigationSplitView`) with responsive narrow-width collapse, manual IP/URI dialog, About dialog, and bundled portable symbolic/scalable icons.
+- **Headless CLI verification modes**: `--discover-cli` and `--probe <uri>`.
+- Local offline Flatpak development manifest (`io.github.marcomsousa.Imprint.yml`) and deterministic Cargo vendor source generator (`build-aux/gen-cargo-sources.py`).
+
+[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/marcomsousa/imprint/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/marcomsousa/imprint/releases/tag/v0.1.0

@@ -544,3 +544,150 @@ pub fn print_test_page(
         page.height,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cups::{MarkerInfo, PrinterState};
+
+    fn sample_details() -> PrinterDetails {
+        PrinterDetails {
+            active_uri: "ipp://127.0.0.1:18631/ipp/print".to_string(),
+            resolved_ip: "127.0.0.1".to_string(),
+            name: Some("Mock Printer".to_string()),
+            make_and_model: Some("Imprint Mock Color".to_string()),
+            info: None,
+            location: Some("Lab".to_string()),
+            uuid: None,
+            firmware: Some("1.0.0".to_string()),
+            supply_info_uri: None,
+            more_info_uri: None,
+            state: PrinterState::Idle,
+            state_reasons: Some("none".to_string()),
+            color_mode_default: Some("auto".to_string()),
+            document_formats: Some("image/pwg-raster, image/urf".to_string()),
+            pwg_resolutions: Some("300dpi, 600dpi".to_string()),
+            printer_resolutions: Some("300dpi, 600dpi".to_string()),
+            urf_supported: None,
+            color_modes: Some("color, monochrome".to_string()),
+            sides_supported: Some("one-sided".to_string()),
+            print_qualities: Some("normal".to_string()),
+            media_types: Some("stationery".to_string()),
+            markers: vec![
+                MarkerInfo {
+                    name: "Black".to_string(),
+                    color: "#000000".to_string(),
+                    marker_type: "ink".to_string(),
+                    level: 12,
+                    low_level: 15,
+                    high_level: 100,
+                },
+                MarkerInfo {
+                    name: "Cyan".to_string(),
+                    color: "#00FFFF".to_string(),
+                    marker_type: "ink".to_string(),
+                    level: 80,
+                    low_level: 15,
+                    high_level: 100,
+                },
+                MarkerInfo {
+                    name: "Magenta".to_string(),
+                    color: "#FF00FF".to_string(),
+                    marker_type: "ink".to_string(),
+                    level: 64,
+                    low_level: 15,
+                    high_level: 100,
+                },
+                MarkerInfo {
+                    name: "Yellow".to_string(),
+                    color: "#FFFF00".to_string(),
+                    marker_type: "ink".to_string(),
+                    level: 50,
+                    low_level: 15,
+                    high_level: 100,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn test_render_and_encode_pwg_raster_a4_color() {
+        let cfg = RasterConfig {
+            active_uri: "ipp://127.0.0.1:18631/ipp/print".to_string(),
+            document_format: "image/pwg-raster".to_string(),
+            raster_type: "srgb_8".to_string(),
+            media_name: "iso_a4_210x297mm".to_string(),
+            media_width_mm100: 21000,
+            media_length_mm100: 29700,
+            xdpi: 300,
+            ydpi: 300,
+            pixel_width: 2480,
+            pixel_height: 3507,
+            is_color: true,
+            supports_create_job: true,
+        };
+
+        let details = sample_details();
+        let page = render_test_page(&cfg, Some(&details), "Mock Color").unwrap();
+        assert_eq!(page.width, 2480);
+        assert_eq!(page.height, 3507);
+        assert!(page.data.chunks_exact(4).any(|px| px[0] != 0xff || px[1] != 0xff || px[2] != 0xff));
+
+        let encoded =
+            cups::encode_raster_page(&cfg, &page.data, page.stride, page.width, page.height)
+                .unwrap();
+        assert!(encoded.starts_with(b"RaS2"));
+        assert!(encoded.len() > 10_000);
+    }
+
+    #[test]
+    fn test_render_and_encode_urf_letter_grayscale() {
+        let cfg = RasterConfig {
+            active_uri: "ipp://127.0.0.1:18632/ipp/print".to_string(),
+            document_format: "image/urf".to_string(),
+            raster_type: "sgray_8".to_string(),
+            media_name: "na_letter_8.5x11in".to_string(),
+            media_width_mm100: 21590,
+            media_length_mm100: 27940,
+            xdpi: 300,
+            ydpi: 300,
+            pixel_width: 2550,
+            pixel_height: 3300,
+            is_color: false,
+            supports_create_job: true,
+        };
+
+        let page = render_test_page(&cfg, None, "Mock Mono").unwrap();
+        let encoded =
+            cups::encode_raster_page(&cfg, &page.data, page.stride, page.width, page.height)
+                .unwrap();
+        assert!(encoded.starts_with(b"UNIRAST\0"));
+        assert_eq!(&encoded[8..12], &[0, 0, 0, 1]);
+        assert!(encoded.len() > 5_000);
+    }
+
+    #[test]
+    fn test_save_png_produces_valid_png_signature() {
+        let cfg = RasterConfig {
+            active_uri: "ipp://127.0.0.1:18631/ipp/print".to_string(),
+            document_format: "image/pwg-raster".to_string(),
+            raster_type: "srgb_8".to_string(),
+            media_name: "iso_a4_210x297mm".to_string(),
+            media_width_mm100: 21000,
+            media_length_mm100: 29700,
+            xdpi: 72,
+            ydpi: 72,
+            pixel_width: 595,
+            pixel_height: 841,
+            is_color: true,
+            supports_create_job: true,
+        };
+
+        let page = render_test_page(&cfg, None, "PNG Test").unwrap();
+        let path = std::env::temp_dir().join(format!("imprint-test-{}.png", std::process::id()));
+        page.save_png(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+}

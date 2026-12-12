@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release history.
 Install once from the GPG-signed GitHub Pages Flatpak repository — updates arrive automatically via `flatpak update`, GNOME Software, or KDE Discover without cloning or building:
 
 ```bash
-flatpak install --user https://www.gaap.dev/imprint/imprint.flatpakref
+flatpak install --user https://marcomsousa.github.io/imprint/imprint.flatpakref
 flatpak run io.github.marcomsousa.Imprint
 ```
 

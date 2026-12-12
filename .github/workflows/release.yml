@@ -59,7 +59,7 @@ jobs:
           install_note = (
               "\n\n### Install & Automatic Updates (Flatpak Repo)\n\n"
               "```bash\n"
-              "flatpak install --user https://www.gaap.dev/imprint/imprint.flatpakref\n"
+              "flatpak install --user https://marcomsousa.github.io/imprint/imprint.flatpakref\n"
               "flatpak run io.github.marcomsousa.Imprint\n"
               "```\n\n"
               "Once installed via `.flatpakref`, updates arrive automatically with `flatpak update`, GNOME Software, or KDE Discover.\n\n"
@@ -120,7 +120,7 @@ jobs:
           Title=Imprint
           Name=io.github.marcomsousa.Imprint
           Branch=stable
-          Url=https://www.gaap.dev/imprint/repo/
+          Url=https://marcomsousa.github.io/imprint/repo/
           SuggestRemoteName=imprint
           RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
           IsRuntime=false
@@ -131,7 +131,7 @@ jobs:
           [Flatpak Repo]
           Title=Imprint
           Comment=Direct driverless IPP network printing powered by libcups 3.0
-          Url=https://www.gaap.dev/imprint/repo/
+          Url=https://marcomsousa.github.io/imprint/repo/
           Homepage=https://github.com/marcomsousa/imprint
           Icon=https://raw.githubusercontent.com/marcomsousa/imprint/main/data/icons/hicolor/scalable/apps/io.github.marcomsousa.Imprint.svg
           GPGKey=${PUBKEY_B64}
@@ -156,7 +156,7 @@ jobs:
             <p>Latest release: <strong>${TAG}</strong> &mdash; Direct driverless IPP/IPPS printing powered by <code>libcups 3.0</code>.</p>
             <p><a class="btn" href="imprint.flatpakref">Install Imprint (.flatpakref)</a></p>
             <h2>Command-Line Installation</h2>
-            <pre>flatpak install --user https://www.gaap.dev/imprint/imprint.flatpakref
+            <pre>flatpak install --user https://marcomsousa.github.io/imprint/imprint.flatpakref
           flatpak run io.github.marcomsousa.Imprint</pre>
             <p>Updates are delivered automatically via <code>flatpak update</code>, GNOME Software, and KDE Discover.</p>
             <p><a href="https://github.com/marcomsousa/imprint">View source &amp; releases on GitHub</a></p>
@@ -178,7 +178,7 @@ jobs:
             sleep 0.25
           done
 
-          sed 's|https://www.gaap.dev/imprint/repo/|http://127.0.0.1:18080/repo/|g' \
+          sed 's|https://marcomsousa.github.io/imprint/repo/|http://127.0.0.1:18080/repo/|g' \
             pages/imprint.flatpakref > /tmp/smoke.flatpakref
 
           flatpak install --user -y --noninteractive /tmp/smoke.flatpakref

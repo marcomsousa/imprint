@@ -38,6 +38,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.2.3" date="2026-12-12">
+      <description>
+        <p>Updated the GitHub Pages Flatpak repository URL to marcomsousa.github.io so automatic updates and .flatpakref installs resolve directly via GitHub Pages.</p>
+      </description>
+    </release>
     <release version="0.2.2" date="2026-12-12">
       <description>
         <p>Added GPG-signed Flatpak OSTree repository hosting on GitHub Pages (imprint.flatpakref and imprint.flatpakrepo) with static deltas for automatic updates via flatpak update, GNOME Software, and KDE Discover.</p>

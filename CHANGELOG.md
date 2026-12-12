@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Password-protected PDF support:** Detect encrypted PDFs via Poppler-GLib (`POPPLER_ERROR_ENCRYPTED`), prompt with an `AdwPasswordEntryRow` unlock dialog (with inline wrong-password retry) before opening Print Preview, support `--password` / `IMPRINT_PDF_PASSWORD` in CLI `--print-pdf`, and add encrypted PDF unit and mock IPP integration tests.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

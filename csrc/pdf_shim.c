@@ -57,11 +57,14 @@ int imprint_pdf_open(
     PopplerDocument *poppler = poppler_document_new_from_file(uri, password && password[0] ? password : NULL, &gerr);
     g_free(uri);
     if (!poppler) {
+        int rc = (gerr && g_error_matches(gerr, POPPLER_ERROR, POPPLER_ERROR_ENCRYPTED))
+            ? IMPRINT_PDF_ERR_ENCRYPTED
+            : IMPRINT_PDF_ERR;
         set_pdf_err(err_buf, err_buf_len, gerr ? gerr->message : "Unable to open PDF document");
         if (gerr) {
             g_error_free(gerr);
         }
-        return -1;
+        return rc;
     }
 
     ImprintPdfDoc *doc = calloc(1, sizeof(ImprintPdfDoc));

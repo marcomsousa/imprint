@@ -1,4 +1,5 @@
 mod cups;
+mod test_page;
 mod window;
 
 use adw::prelude::*;
@@ -17,6 +18,23 @@ fn run_cli_discover(probe_target: Option<&str>) -> std::process::ExitCode {
                 match cups::probe_printer(&uri, fallback.as_deref(), 5000) {
                     Ok(details) => {
                         print_printer_details(&details);
+                        match cups::query_raster_config(&details.active_uri, fallback.as_deref(), 5000) {
+                            Ok(cfg) => {
+                                println!(
+                                    "    Test Print  : {} · {} · {}x{} dpi · {} ({}x{} px)",
+                                    cfg.document_format,
+                                    cfg.raster_type,
+                                    cfg.xdpi,
+                                    cfg.ydpi,
+                                    cfg.media_name,
+                                    cfg.pixel_width,
+                                    cfg.pixel_height
+                                );
+                            }
+                            Err(e) => {
+                                println!("    Test Print  : Unsupported ({e})");
+                            }
+                        }
                         return std::process::ExitCode::SUCCESS;
                     }
                     Err(e) => {
@@ -118,6 +136,78 @@ fn print_printer_details(details: &cups::PrinterDetails) {
     }
 }
 
+fn run_cli_test_print(
+    target: Option<&str>,
+    dry_run: bool,
+    save_png: Option<&std::path::Path>,
+) -> std::process::ExitCode {
+    println!("Imprint CLI (libcups {})", cups::cups_version());
+    let Some(target) = target else {
+        eprintln!("Usage: imprint --test-print <ip-or-uri> [--dry-run] [--save-png <path>]");
+        return std::process::ExitCode::FAILURE;
+    };
+
+    let (uri, fallback, host) = match cups::normalize_manual_uri(target) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("Invalid target '{target}': {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    println!(
+        "Preparing test print for {uri}{}...",
+        if dry_run { " (dry-run)" } else { "" }
+    );
+
+    let details = cups::probe_printer(&uri, fallback.as_deref(), 5000).ok();
+    let label = details
+        .as_ref()
+        .and_then(|d| d.make_and_model.clone().or_else(|| d.name.clone()))
+        .unwrap_or(host);
+
+    match test_page::print_test_page(
+        &uri,
+        fallback.as_deref(),
+        details.as_ref(),
+        &label,
+        dry_run,
+        save_png,
+    ) {
+        Ok(res) => {
+            println!("    Active URI  : {}", res.active_uri);
+            println!(
+                "    Raster      : {} · {} · {}x{} dpi · {} ({}x{} px)",
+                res.document_format,
+                res.raster_config.raster_type,
+                res.raster_config.xdpi,
+                res.raster_config.ydpi,
+                res.raster_config.media_name,
+                res.raster_config.pixel_width,
+                res.raster_config.pixel_height
+            );
+            println!(
+                "    Payload     : {} ({} bytes)",
+                cups::format_bytes(res.bytes_sent),
+                res.bytes_sent
+            );
+            if let Some(path) = save_png {
+                println!("    Saved PNG   : {}", path.display());
+            }
+            if dry_run {
+                println!("    Result      : Dry-run OK (no job submitted)");
+            } else {
+                println!("    Result      : Submitted job #{}", res.job_id);
+            }
+            std::process::ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("Test print failed: {e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--discover-cli") {
@@ -131,6 +221,24 @@ fn main() -> glib::ExitCode {
     if let Some(pos) = args.iter().position(|a| a == "--probe") {
         let target = args.get(pos + 1).map(String::as_str);
         let code = run_cli_discover(target);
+        return if code == std::process::ExitCode::SUCCESS {
+            glib::ExitCode::SUCCESS
+        } else {
+            glib::ExitCode::FAILURE
+        };
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--test-print") {
+        let target = args
+            .get(pos + 1)
+            .map(String::as_str)
+            .filter(|s| !s.starts_with('-'));
+        let dry_run = args.iter().any(|a| a == "--dry-run");
+        let save_png = args
+            .iter()
+            .position(|a| a == "--save-png")
+            .and_then(|i| args.get(i + 1))
+            .map(std::path::Path::new);
+        let code = run_cli_test_print(target, dry_run, save_png);
         return if code == std::process::ExitCode::SUCCESS {
             glib::ExitCode::SUCCESS
         } else {

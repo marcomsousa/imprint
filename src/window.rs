@@ -22,6 +22,7 @@ struct PrinterEntry {
 
 pub struct ImprintWindow {
     pub window: adw::ApplicationWindow,
+    toast_overlay: adw::ToastOverlay,
     split_view: adw::NavigationSplitView,
     sidebar_stack: gtk::Stack,
     printer_list: gtk::ListBox,
@@ -31,9 +32,12 @@ pub struct ImprintWindow {
     error_page: adw::StatusPage,
     refresh_button: gtk::Button,
     reprobe_button: gtk::Button,
+    test_print_button: gtk::Button,
+    test_print_content: adw::ButtonContent,
     printers: Rc<RefCell<Vec<PrinterEntry>>>,
     selected_index: Rc<RefCell<Option<usize>>>,
     discovering: Rc<RefCell<bool>>,
+    printing: Rc<RefCell<bool>>,
 }
 
 impl ImprintWindow {
@@ -132,11 +136,22 @@ impl ImprintWindow {
 
         // Detail header & stack
         let detail_header = adw::HeaderBar::new();
+        let test_print_content = adw::ButtonContent::builder()
+            .icon_name("io.github.marcomsousa.Imprint-symbolic")
+            .label("Test Print")
+            .build();
+        let test_print_button = gtk::Button::builder()
+            .child(&test_print_content)
+            .css_classes(["suggested-action"])
+            .tooltip_text("Print a driverless IPP test page")
+            .visible(false)
+            .build();
         let reprobe_button = gtk::Button::builder()
             .icon_name("view-refresh-symbolic")
             .tooltip_text("Refresh printer IPP attributes")
             .visible(false)
             .build();
+        detail_header.pack_end(&test_print_button);
         detail_header.pack_end(&reprobe_button);
 
         let detail_stack = gtk::Stack::new();
@@ -203,10 +218,13 @@ impl ImprintWindow {
         breakpoint.add_setter(&split_view, "collapsed", Some(&true.to_value()));
         window.add_breakpoint(breakpoint);
 
-        window.set_content(Some(&split_view));
+        let toast_overlay = adw::ToastOverlay::new();
+        toast_overlay.set_child(Some(&split_view));
+        window.set_content(Some(&toast_overlay));
 
         let state = Rc::new(Self {
             window,
+            toast_overlay,
             split_view,
             sidebar_stack,
             printer_list,
@@ -216,9 +234,12 @@ impl ImprintWindow {
             error_page,
             refresh_button,
             reprobe_button,
+            test_print_button,
+            test_print_content,
             printers: Rc::new(RefCell::new(Vec::new())),
             selected_index: Rc::new(RefCell::new(None)),
             discovering: Rc::new(RefCell::new(false)),
+            printing: Rc::new(RefCell::new(false)),
         });
 
         state.wire_signals(&add_button, &empty_retry_btn, &empty_add_btn, &error_retry_btn);
@@ -257,6 +278,13 @@ impl ImprintWindow {
         self.reprobe_button.connect_clicked(move |_| {
             if let Some(idx) = *this.selected_index.borrow() {
                 this.probe_printer_at(idx, true);
+            }
+        });
+
+        let this = Rc::clone(self);
+        self.test_print_button.connect_clicked(move |_| {
+            if let Some(idx) = *this.selected_index.borrow() {
+                this.confirm_test_print(idx);
             }
         });
 
@@ -349,6 +377,7 @@ impl ImprintWindow {
                 if self.printers.borrow().is_empty() {
                     self.sidebar_stack.set_visible_child_name("empty");
                 }
+                self.test_print_button.set_visible(false);
                 self.error_page.set_title("Network Discovery Error");
                 self.error_page.set_description(Some(&err.message));
                 self.detail_stack.set_visible_child_name("error");
@@ -366,6 +395,7 @@ impl ImprintWindow {
             self.sidebar_stack.set_visible_child_name("empty");
             self.detail_stack.set_visible_child_name("placeholder");
             self.reprobe_button.set_visible(false);
+            self.test_print_button.set_visible(false);
             *self.selected_index.borrow_mut() = None;
             return;
         }
@@ -445,6 +475,7 @@ impl ImprintWindow {
 
         self.detail_stack.set_visible_child_name("loading");
         self.reprobe_button.set_sensitive(false);
+        self.test_print_button.set_visible(false);
 
         let uri = discovered.uri.clone();
         let fallback = discovered.fallback_uri.clone();
@@ -470,6 +501,7 @@ impl ImprintWindow {
                     }
                     Err(err) => {
                         if *this.selected_index.borrow() == Some(idx) {
+                            this.test_print_button.set_visible(false);
                             this.error_page.set_title("Could Not Reach Printer");
                             this.error_page.set_description(Some(&format!(
                                 "Failed querying {}:\n{}",
@@ -668,6 +700,157 @@ impl ImprintWindow {
 
         self.detail_container.set_child(Some(&prefs));
         self.detail_stack.set_visible_child_name("details");
+
+        let raster_supported = cups::supports_driverless_raster(details);
+        self.test_print_button.set_visible(true);
+        self.test_print_button
+            .set_sensitive(!*self.printing.borrow() && raster_supported);
+        self.test_print_button.set_tooltip_text(Some(if raster_supported {
+            "Print a driverless IPP test page"
+        } else {
+            "Printer does not advertise image/pwg-raster or image/urf"
+        }));
+    }
+
+    fn confirm_test_print(self: &Rc<Self>, idx: usize) {
+        if *self.printing.borrow() {
+            return;
+        }
+        let (printer_name, active_uri) = {
+            let printers = self.printers.borrow();
+            let Some(entry) = printers.get(idx) else {
+                return;
+            };
+            let Some(details) = &entry.details else {
+                return;
+            };
+            if !cups::supports_driverless_raster(details) {
+                return;
+            }
+            let name = details
+                .make_and_model
+                .as_deref()
+                .unwrap_or(&entry.discovered.name)
+                .to_string();
+            (name, details.active_uri.clone())
+        };
+
+        let dialog = adw::AlertDialog::builder()
+            .heading("Print Test Page?")
+            .body(&format!(
+                "Send a single-page driverless IPP diagnostic sheet to {printer_name} ({active_uri})?"
+            ))
+            .build();
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("print", "Print Test Page");
+        dialog.set_response_appearance("print", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("print"));
+        dialog.set_close_response("cancel");
+
+        let this = Rc::clone(self);
+        dialog.choose(Some(&self.window), gio::Cancellable::NONE, move |resp| {
+            if resp == "print" {
+                this.start_test_print(idx);
+            }
+        });
+    }
+
+    fn start_test_print(self: &Rc<Self>, idx: usize) {
+        if *self.printing.borrow() {
+            return;
+        }
+        let (printer_name, active_uri, fallback_uri, details) = {
+            let printers = self.printers.borrow();
+            let Some(entry) = printers.get(idx) else {
+                return;
+            };
+            let Some(details) = entry.details.clone() else {
+                return;
+            };
+            let name = details
+                .make_and_model
+                .as_deref()
+                .unwrap_or(&entry.discovered.name)
+                .to_string();
+            (
+                name,
+                details.active_uri.clone(),
+                entry.discovered.fallback_uri.clone(),
+                details,
+            )
+        };
+
+        *self.printing.borrow_mut() = true;
+        self.test_print_button.set_sensitive(false);
+        self.test_print_content.set_label("Printing…");
+
+        let sending_toast = adw::Toast::new(&format!("Sending test page to {printer_name}…"));
+        sending_toast.set_timeout(3);
+        self.toast_overlay.add_toast(sending_toast);
+
+        let dry_run = crate::test_page::is_env_dry_run();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let res = crate::test_page::print_test_page(
+                &active_uri,
+                fallback_uri.as_deref(),
+                Some(&details),
+                &printer_name,
+                dry_run,
+                None,
+            );
+            let _ = tx.send(res);
+        });
+
+        let this = Rc::clone(self);
+        glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
+            Ok(result) => {
+                this.finish_test_print();
+                match result {
+                    Ok(res) => {
+                        let msg = if dry_run {
+                            format!(
+                                "Test page dry-run OK ({} {} dpi · no job sent)",
+                                res.document_format, res.raster_config.xdpi
+                            )
+                        } else {
+                            format!(
+                                "Test page sent (Job #{} · {} {} dpi)",
+                                res.job_id, res.document_format, res.raster_config.xdpi
+                            )
+                        };
+                        let toast = adw::Toast::new(&msg);
+                        toast.set_timeout(6);
+                        this.toast_overlay.add_toast(toast);
+                    }
+                    Err(err) => {
+                        let err_dialog = adw::AlertDialog::builder()
+                            .heading("Test Print Failed")
+                            .body(&err.message)
+                            .build();
+                        err_dialog.add_response("close", "OK");
+                        err_dialog.set_default_response(Some("close"));
+                        err_dialog.set_close_response("close");
+                        err_dialog.present(Some(&this.window));
+                    }
+                }
+                glib::ControlFlow::Break
+            }
+            Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                this.finish_test_print();
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
+    fn finish_test_print(&self) {
+        *self.printing.borrow_mut() = false;
+        self.test_print_content.set_label("Test Print");
+        let can_print = (*self.selected_index.borrow())
+            .and_then(|i| self.printers.borrow().get(i)?.details.as_ref().map(cups::supports_driverless_raster))
+            .unwrap_or(false);
+        self.test_print_button.set_sensitive(can_print);
     }
 
     fn show_manual_add_dialog(self: &Rc<Self>) {

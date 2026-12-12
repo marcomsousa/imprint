@@ -4,11 +4,14 @@
 #include <cups/dnssd.h>
 #include <cups/http.h>
 #include <cups/ipp.h>
+#include <cups/pwg.h>
+#include <cups/raster.h>
 
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1082,4 +1085,894 @@ void imprint_free_printer_details(ImprintPrinterDetails *details) {
     }
     free(details->markers);
     memset(details, 0, sizeof(*details));
+}
+
+/* ---------- Raster Negotiation, Encoding & Job Submission ---------- */
+
+static int res_to_dpi(int value, ipp_res_t units) {
+    if (units == IPP_RES_PER_CM) {
+        return (int)(value * 2.54 + 0.5);
+    }
+    return value;
+}
+
+static bool attr_contains_ci(ipp_attribute_t *attr, const char *value) {
+    if (!attr || !value) {
+        return false;
+    }
+    size_t n = ippGetCount(attr);
+    for (size_t i = 0; i < n; i++) {
+        const char *s = ippGetString(attr, i, NULL);
+        if (s && strcasecmp(s, value) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool attr_contains_op(ipp_attribute_t *attr, int op) {
+    if (!attr) {
+        return false;
+    }
+    size_t n = ippGetCount(attr);
+    for (size_t i = 0; i < n; i++) {
+        if (ippGetInteger(attr, i) == op) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool raster_type_is_color(const char *raster_type) {
+    if (!raster_type) {
+        return true;
+    }
+    if (strcmp(raster_type, "sgray_8") == 0 ||
+        strcmp(raster_type, "sgray_1") == 0 ||
+        strcmp(raster_type, "sgray_16") == 0 ||
+        strcmp(raster_type, "black_8") == 0 ||
+        strcmp(raster_type, "black_1") == 0 ||
+        strcmp(raster_type, "black_16") == 0) {
+        return false;
+    }
+    return true;
+}
+
+static const pwg_media_t *select_raster_media(ipp_t *resp) {
+    ipp_attribute_t *ready = ippFindAttribute(resp, "media-ready", IPP_TAG_ZERO);
+    ipp_attribute_t *def_attr = ippFindAttribute(resp, "media-default", IPP_TAG_ZERO);
+    const char *def_media = def_attr ? ippGetString(def_attr, 0, NULL) : NULL;
+    const pwg_media_t *pwg = NULL;
+
+    /* 1. Prefer media-default if it is also in media-ready */
+    if (def_media && def_media[0] && attr_contains_ci(ready, def_media)) {
+        pwg = pwgMediaForPWG(def_media);
+        if (pwg) {
+            return pwg;
+        }
+    }
+
+    /* 2. Search media-ready for A4, Letter, or first valid PWG media */
+    if (ready) {
+        if (attr_contains_ci(ready, "iso_a4_210x297mm")) {
+            pwg = pwgMediaForPWG("iso_a4_210x297mm");
+            if (pwg) {
+                return pwg;
+            }
+        }
+        if (attr_contains_ci(ready, "na_letter_8.5x11in")) {
+            pwg = pwgMediaForPWG("na_letter_8.5x11in");
+            if (pwg) {
+                return pwg;
+            }
+        }
+        size_t n = ippGetCount(ready);
+        for (size_t i = 0; i < n; i++) {
+            const char *val = ippGetString(ready, i, NULL);
+            if (val && val[0]) {
+                pwg = pwgMediaForPWG(val);
+                if (pwg) {
+                    return pwg;
+                }
+            }
+        }
+    }
+
+    /* 3. Fallback to media-default */
+    if (def_media && def_media[0]) {
+        pwg = pwgMediaForPWG(def_media);
+        if (pwg) {
+            return pwg;
+        }
+    }
+
+    /* 4. Final fallback to ISO A4 */
+    return pwgMediaForPWG("iso_a4_210x297mm");
+}
+
+static void select_pwg_resolution(ipp_t *resp, int *xdpi_out, int *ydpi_out) {
+    ipp_attribute_t *attr = ippFindAttribute(resp, "pwg-raster-document-resolution-supported", IPP_TAG_RESOLUTION);
+    if (!attr) {
+        attr = ippFindAttribute(resp, "printer-resolution-supported", IPP_TAG_RESOLUTION);
+    }
+    if (!attr || ippGetCount(attr) == 0) {
+        *xdpi_out = 300;
+        *ydpi_out = 300;
+        return;
+    }
+
+    int best_ge300_x = 0, best_ge300_y = 0;
+    int max_x = 0, max_y = 0;
+    size_t n = ippGetCount(attr);
+    for (size_t i = 0; i < n; i++) {
+        int raw_y = 0;
+        ipp_res_t units = IPP_RES_PER_INCH;
+        int raw_x = ippGetResolution(attr, i, &raw_y, &units);
+        if (raw_x <= 0) {
+            continue;
+        }
+        if (raw_y <= 0) {
+            raw_y = raw_x;
+        }
+        int xdpi = res_to_dpi(raw_x, units);
+        int ydpi = res_to_dpi(raw_y, units);
+
+        if (xdpi == 300 && ydpi == 300) {
+            *xdpi_out = 300;
+            *ydpi_out = 300;
+            return;
+        }
+        if (xdpi >= 300 && ydpi >= 300) {
+            if (best_ge300_x == 0 || (xdpi + ydpi) < (best_ge300_x + best_ge300_y)) {
+                best_ge300_x = xdpi;
+                best_ge300_y = ydpi;
+            }
+        }
+        if ((xdpi + ydpi) > (max_x + max_y)) {
+            max_x = xdpi;
+            max_y = ydpi;
+        }
+    }
+
+    if (best_ge300_x > 0) {
+        *xdpi_out = best_ge300_x;
+        *ydpi_out = best_ge300_y;
+    } else if (max_x > 0) {
+        *xdpi_out = max_x;
+        *ydpi_out = max_y;
+    } else {
+        *xdpi_out = 300;
+        *ydpi_out = 300;
+    }
+}
+
+static void select_urf_resolution(ipp_attribute_t *urf_attr, int *xdpi_out, int *ydpi_out) {
+    if (!urf_attr) {
+        *xdpi_out = 300;
+        *ydpi_out = 300;
+        return;
+    }
+
+    int best_ge300 = 0;
+    int max_dpi = 0;
+    size_t n = ippGetCount(urf_attr);
+    for (size_t i = 0; i < n; i++) {
+        const char *val = ippGetString(urf_attr, i, NULL);
+        if (!val || strncmp(val, "RS", 2) != 0) {
+            continue;
+        }
+        const char *p = val + 2;
+        while (*p) {
+            while (*p && !isdigit((unsigned char)*p)) {
+                p++;
+            }
+            if (!*p) {
+                break;
+            }
+            char *endp = NULL;
+            long dpi = strtol(p, &endp, 10);
+            if (dpi > 0 && dpi < 10000) {
+                if (dpi == 300) {
+                    *xdpi_out = 300;
+                    *ydpi_out = 300;
+                    return;
+                }
+                if (dpi >= 300 && (best_ge300 == 0 || dpi < best_ge300)) {
+                    best_ge300 = (int)dpi;
+                }
+                if (dpi > max_dpi) {
+                    max_dpi = (int)dpi;
+                }
+            }
+            p = endp ? endp : p + 1;
+        }
+    }
+
+    int chosen = best_ge300 > 0 ? best_ge300 : (max_dpi > 0 ? max_dpi : 300);
+    *xdpi_out = chosen;
+    *ydpi_out = chosen;
+}
+
+static bool connect_and_get_attrs(
+    const char *uri,
+    const char *fallback_uri,
+    int timeout_ms,
+    http_t **http_out,
+    const char **active_uri_out,
+    char *connect_uri_out,
+    size_t connect_uri_len,
+    char *resource_out,
+    size_t resource_len,
+    ipp_t **resp_out,
+    char *err_buf,
+    size_t err_buf_len
+) {
+    char host[256];
+    int port = 631;
+    const char *active_uri = uri;
+
+    http_t *http = connect_uri_mdns_aware(
+        uri, timeout_ms, host, sizeof(host), &port, resource_out, resource_len, connect_uri_out, connect_uri_len
+    );
+    if (!http && fallback_uri && fallback_uri[0]) {
+        active_uri = fallback_uri;
+        http = connect_uri_mdns_aware(
+            fallback_uri, timeout_ms, host, sizeof(host), &port, resource_out, resource_len, connect_uri_out, connect_uri_len
+        );
+    }
+
+    if (!http) {
+        const char *cerr = cupsGetErrorString();
+        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : "Unable to connect to printer via IPP");
+        return false;
+    }
+
+    ipp_t *req = ippNewRequest(IPP_OP_GET_PRINTER_ATTRIBUTES);
+    ippAddString(req, IPP_TAG_OPERATION, IPP_TAG_URI, "printer-uri", NULL, connect_uri_out);
+    ippAddString(req, IPP_TAG_OPERATION, IPP_TAG_KEYWORD, "requested-attributes", NULL, "all");
+
+    ipp_t *resp = cupsDoRequest(http, req, resource_out);
+    if (!resp) {
+        const char *cerr = cupsGetErrorString();
+        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : "IPP Get-Printer-Attributes request failed");
+        httpClose(http);
+        return false;
+    }
+
+    ipp_status_t status = ippGetStatusCode(resp);
+    if (status > IPP_STATUS_OK_EVENTS_COMPLETE) {
+        const char *cerr = cupsGetErrorString();
+        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : ippErrorString(status));
+        ippDelete(resp);
+        httpClose(http);
+        return false;
+    }
+
+    *http_out = http;
+    *active_uri_out = active_uri;
+    *resp_out = resp;
+    return true;
+}
+
+int imprint_query_raster_config(
+    const char *uri,
+    const char *fallback_uri,
+    int timeout_ms,
+    ImprintRasterConfig *out,
+    char *err_buf,
+    size_t err_buf_len
+) {
+    if (!uri || !uri[0] || !out) {
+        set_err(err_buf, err_buf_len, "Invalid arguments to query raster config");
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    if (timeout_ms <= 0) {
+        timeout_ms = 5000;
+    }
+
+    http_t *http = NULL;
+    const char *active_uri = uri;
+    char connect_uri[1024];
+    char resource[512];
+    ipp_t *resp = NULL;
+
+    if (!connect_and_get_attrs(
+            uri,
+            fallback_uri,
+            timeout_ms,
+            &http,
+            &active_uri,
+            connect_uri,
+            sizeof(connect_uri),
+            resource,
+            sizeof(resource),
+            &resp,
+            err_buf,
+            err_buf_len
+        )) {
+        return -1;
+    }
+
+    ipp_attribute_t *formats = ippFindAttribute(resp, "document-format-supported", IPP_TAG_ZERO);
+    const char *doc_format = NULL;
+    if (attr_contains_ci(formats, "image/pwg-raster")) {
+        doc_format = "image/pwg-raster";
+    } else if (attr_contains_ci(formats, "image/urf")) {
+        doc_format = "image/urf";
+    } else {
+        set_err(err_buf, err_buf_len, "Printer does not advertise image/pwg-raster or image/urf");
+        ippDelete(resp);
+        httpClose(http);
+        return -1;
+    }
+
+    const pwg_media_t *pwg = select_raster_media(resp);
+    if (!pwg || !pwg->pwg || pwg->width <= 0 || pwg->length <= 0) {
+        set_err(err_buf, err_buf_len, "Failed to resolve supported PWG media dimensions");
+        ippDelete(resp);
+        httpClose(http);
+        return -1;
+    }
+
+    int xdpi = 300;
+    int ydpi = 300;
+    const char *raster_type = NULL;
+
+    if (strcmp(doc_format, "image/pwg-raster") == 0) {
+        select_pwg_resolution(resp, &xdpi, &ydpi);
+        ipp_attribute_t *types = ippFindAttribute(resp, "pwg-raster-document-type-supported", IPP_TAG_ZERO);
+        if (types) {
+            if (attr_contains_ci(types, "srgb_8")) {
+                raster_type = "srgb_8";
+            } else if (attr_contains_ci(types, "rgb_8")) {
+                raster_type = "rgb_8";
+            } else if (attr_contains_ci(types, "cmyk_8")) {
+                raster_type = "cmyk_8";
+            } else if (attr_contains_ci(types, "sgray_8")) {
+                raster_type = "sgray_8";
+            } else if (attr_contains_ci(types, "black_8")) {
+                raster_type = "black_8";
+            }
+        }
+        if (!raster_type) {
+            ipp_attribute_t *cmodes = ippFindAttribute(resp, "print-color-mode-supported", IPP_TAG_ZERO);
+            raster_type = attr_contains_ci(cmodes, "color") ? "srgb_8" : "sgray_8";
+        }
+    } else {
+        ipp_attribute_t *urf = ippFindAttribute(resp, "urf-supported", IPP_TAG_ZERO);
+        select_urf_resolution(urf, &xdpi, &ydpi);
+        if (attr_contains_ci(urf, "SRGB24")) {
+            raster_type = "srgb_8";
+        } else if (attr_contains_ci(urf, "ADOBERGB24")) {
+            raster_type = "adobe-rgb_8";
+        } else if (attr_contains_ci(urf, "W8")) {
+            raster_type = "sgray_8";
+        } else {
+            ipp_attribute_t *cmodes = ippFindAttribute(resp, "print-color-mode-supported", IPP_TAG_ZERO);
+            raster_type = (cmodes && !attr_contains_ci(cmodes, "color")) ? "sgray_8" : "srgb_8";
+        }
+    }
+
+    int supports_create_job = 1;
+    ipp_attribute_t *ops = ippFindAttribute(resp, "operations-supported", IPP_TAG_ENUM);
+    if (ops) {
+        supports_create_job =
+            (attr_contains_op(ops, IPP_OP_CREATE_JOB) && attr_contains_op(ops, IPP_OP_SEND_DOCUMENT)) ? 1 : 0;
+    }
+
+    cups_media_t media;
+    memset(&media, 0, sizeof(media));
+    snprintf(media.media, sizeof(media.media), "%s", pwg->pwg);
+    media.width = pwg->width;
+    media.length = pwg->length;
+
+    cups_page_header_t header;
+    if (!cupsRasterInitHeader(
+            &header,
+            &media,
+            NULL,
+            IPP_QUALITY_NORMAL,
+            NULL,
+            IPP_ORIENT_PORTRAIT,
+            "one-sided",
+            raster_type,
+            xdpi,
+            ydpi,
+            NULL
+        )) {
+        const char *rerr = cupsRasterGetErrorString();
+        set_err(err_buf, err_buf_len, (rerr && rerr[0]) ? rerr : "Failed to initialize CUPS raster header");
+        ippDelete(resp);
+        httpClose(http);
+        return -1;
+    }
+
+    out->active_uri = xstrdup(active_uri);
+    out->document_format = xstrdup(doc_format);
+    out->raster_type = xstrdup(raster_type);
+    out->media_name = xstrdup(pwg->pwg);
+    out->media_width_mm100 = pwg->width;
+    out->media_length_mm100 = pwg->length;
+    out->xdpi = xdpi;
+    out->ydpi = ydpi;
+    out->pixel_width = header.cupsWidth;
+    out->pixel_height = header.cupsHeight;
+    out->is_color = raster_type_is_color(raster_type) ? 1 : 0;
+    out->supports_create_job = supports_create_job;
+
+    ippDelete(resp);
+    httpClose(http);
+    return 0;
+}
+
+void imprint_free_raster_config(ImprintRasterConfig *cfg) {
+    if (!cfg) {
+        return;
+    }
+    free(cfg->active_uri);
+    free(cfg->document_format);
+    free(cfg->raster_type);
+    free(cfg->media_name);
+    memset(cfg, 0, sizeof(*cfg));
+}
+
+typedef struct {
+    uint8_t *data;
+    size_t len;
+    size_t cap;
+    bool failed;
+} ByteBuf;
+
+static ssize_t bytebuf_raster_cb(void *ctx, unsigned char *buffer, size_t length) {
+    ByteBuf *buf = (ByteBuf *)ctx;
+    if (!buf || buf->failed) {
+        return -1;
+    }
+    if (length == 0) {
+        return 0;
+    }
+    if (buf->len + length > buf->cap) {
+        size_t new_cap = buf->cap ? buf->cap * 2 : 65536;
+        while (new_cap < buf->len + length) {
+            if (new_cap > SIZE_MAX / 2) {
+                buf->failed = true;
+                return -1;
+            }
+            new_cap *= 2;
+        }
+        uint8_t *new_data = realloc(buf->data, new_cap);
+        if (!new_data) {
+            buf->failed = true;
+            return -1;
+        }
+        buf->data = new_data;
+        buf->cap = new_cap;
+    }
+    memcpy(buf->data + buf->len, buffer, length);
+    buf->len += length;
+    return (ssize_t)length;
+}
+
+int imprint_encode_raster_page(
+    const ImprintRasterConfig *cfg,
+    const uint8_t *cairo_xrgb_data,
+    int stride,
+    unsigned int width,
+    unsigned int height,
+    uint8_t **out_data,
+    size_t *out_len,
+    char *err_buf,
+    size_t err_buf_len
+) {
+    if (!cfg || !cfg->document_format || !cfg->raster_type || !cfg->media_name ||
+        !cairo_xrgb_data || !out_data || !out_len) {
+        set_err(err_buf, err_buf_len, "Invalid arguments to encode raster page");
+        return -1;
+    }
+    *out_data = NULL;
+    *out_len = 0;
+
+    if (width == 0 || height == 0 || stride < (int)(width * 4)) {
+        set_err(err_buf, err_buf_len, "Invalid image dimensions or stride for raster encoding");
+        return -1;
+    }
+
+    cups_raster_mode_t mode;
+    if (strcmp(cfg->document_format, "image/urf") == 0) {
+        mode = CUPS_RASTER_WRITE_APPLE;
+    } else if (strcmp(cfg->document_format, "image/pwg-raster") == 0) {
+        mode = CUPS_RASTER_WRITE_PWG;
+    } else {
+        set_err(err_buf, err_buf_len, "Unsupported raster document format");
+        return -1;
+    }
+
+    cups_media_t media;
+    memset(&media, 0, sizeof(media));
+    snprintf(media.media, sizeof(media.media), "%s", cfg->media_name);
+    media.width = cfg->media_width_mm100;
+    media.length = cfg->media_length_mm100;
+
+    cups_page_header_t header;
+    if (!cupsRasterInitHeader(
+            &header,
+            &media,
+            NULL,
+            IPP_QUALITY_NORMAL,
+            NULL,
+            IPP_ORIENT_PORTRAIT,
+            "one-sided",
+            cfg->raster_type,
+            cfg->xdpi,
+            cfg->ydpi,
+            NULL
+        )) {
+        const char *rerr = cupsRasterGetErrorString();
+        set_err(err_buf, err_buf_len, (rerr && rerr[0]) ? rerr : "Failed to initialize raster page header");
+        return -1;
+    }
+    header.cupsInteger[CUPS_RASTER_PWG_TotalPageCount] = 1;
+
+    if (width != header.cupsWidth || height != header.cupsHeight) {
+        set_err(err_buf, err_buf_len, "Rendered Cairo surface dimensions do not match raster page header");
+        return -1;
+    }
+
+    ByteBuf buf = {0};
+    cups_raster_t *ras = cupsRasterOpenIO(bytebuf_raster_cb, &buf, mode);
+    if (!ras) {
+        const char *rerr = cupsRasterGetErrorString();
+        set_err(err_buf, err_buf_len, (rerr && rerr[0]) ? rerr : "Failed to open CUPS raster output stream");
+        free(buf.data);
+        return -1;
+    }
+
+    if (!cupsRasterWriteHeader(ras, &header)) {
+        const char *rerr = cupsRasterGetErrorString();
+        set_err(err_buf, err_buf_len, (rerr && rerr[0]) ? rerr : "Failed to write raster page header");
+        cupsRasterClose(ras);
+        free(buf.data);
+        return -1;
+    }
+
+    uint8_t *line_buf = malloc(header.cupsBytesPerLine);
+    if (!line_buf) {
+        set_err(err_buf, err_buf_len, "Out of memory allocating raster scanline buffer");
+        cupsRasterClose(ras);
+        free(buf.data);
+        return -1;
+    }
+
+    bool write_ok = true;
+    for (unsigned int y = 0; y < height; y++) {
+        const uint32_t *src = (const uint32_t *)(const void *)(cairo_xrgb_data + (size_t)y * (size_t)stride);
+        if (header.cupsColorSpace == CUPS_CSPACE_SRGB ||
+            header.cupsColorSpace == CUPS_CSPACE_RGB ||
+            header.cupsColorSpace == CUPS_CSPACE_ADOBERGB) {
+            uint8_t *dst = line_buf;
+            for (unsigned int x = 0; x < width; x++) {
+                uint32_t px = src[x];
+                dst[0] = (uint8_t)((px >> 16) & 0xffu);
+                dst[1] = (uint8_t)((px >> 8) & 0xffu);
+                dst[2] = (uint8_t)(px & 0xffu);
+                dst += 3;
+            }
+        } else if (header.cupsColorSpace == CUPS_CSPACE_SW) {
+            for (unsigned int x = 0; x < width; x++) {
+                uint32_t px = src[x];
+                uint32_t r = (px >> 16) & 0xffu;
+                uint32_t g = (px >> 8) & 0xffu;
+                uint32_t b = px & 0xffu;
+                line_buf[x] = (uint8_t)((77u * r + 150u * g + 29u * b) >> 8);
+            }
+        } else if (header.cupsColorSpace == CUPS_CSPACE_K) {
+            for (unsigned int x = 0; x < width; x++) {
+                uint32_t px = src[x];
+                uint32_t r = (px >> 16) & 0xffu;
+                uint32_t g = (px >> 8) & 0xffu;
+                uint32_t b = px & 0xffu;
+                uint32_t lum = (77u * r + 150u * g + 29u * b) >> 8;
+                line_buf[x] = (uint8_t)(255u - lum);
+            }
+        } else if (header.cupsColorSpace == CUPS_CSPACE_CMYK) {
+            uint8_t *dst = line_buf;
+            for (unsigned int x = 0; x < width; x++) {
+                uint32_t px = src[x];
+                uint32_t r = (px >> 16) & 0xffu;
+                uint32_t g = (px >> 8) & 0xffu;
+                uint32_t b = px & 0xffu;
+                uint32_t c = 255u - r;
+                uint32_t m = 255u - g;
+                uint32_t yv = 255u - b;
+                uint32_t k = c < m ? (c < yv ? c : yv) : (m < yv ? m : yv);
+                dst[0] = (uint8_t)(c - k);
+                dst[1] = (uint8_t)(m - k);
+                dst[2] = (uint8_t)(yv - k);
+                dst[3] = (uint8_t)k;
+                dst += 4;
+            }
+        } else {
+            set_err(err_buf, err_buf_len, "Unsupported raster color space");
+            write_ok = false;
+            break;
+        }
+
+        if (cupsRasterWritePixels(ras, line_buf, header.cupsBytesPerLine) != header.cupsBytesPerLine) {
+            const char *rerr = cupsRasterGetErrorString();
+            set_err(err_buf, err_buf_len, (rerr && rerr[0]) ? rerr : "Failed to write raster pixels");
+            write_ok = false;
+            break;
+        }
+    }
+
+    free(line_buf);
+    cupsRasterClose(ras);
+
+    if (!write_ok || buf.failed || buf.len == 0) {
+        if (write_ok && buf.failed) {
+            set_err(err_buf, err_buf_len, "Out of memory encoding raster stream");
+        } else if (write_ok && buf.len == 0) {
+            set_err(err_buf, err_buf_len, "Encoded raster stream was empty");
+        }
+        free(buf.data);
+        return -1;
+    }
+
+    *out_data = buf.data;
+    *out_len = buf.len;
+    return 0;
+}
+
+void imprint_free_buffer(uint8_t *buf) {
+    free(buf);
+}
+
+static ipp_t *send_ipp_with_doc(
+    http_t *http,
+    ipp_t *req,
+    const char *resource,
+    const uint8_t *doc_data,
+    size_t doc_len,
+    char *err_buf,
+    size_t err_buf_len
+) {
+    size_t total_len = ippGetLength(req) + doc_len;
+    http_status_t st = cupsSendRequest(http, req, resource, total_len);
+
+    if (st == HTTP_STATUS_CONTINUE && doc_data && doc_len > 0) {
+        size_t off = 0;
+        while (off < doc_len) {
+            size_t chunk = doc_len - off;
+            if (chunk > 32768) {
+                chunk = 32768;
+            }
+            st = cupsWriteRequestData(http, (const char *)(doc_data + off), chunk);
+            if (st != HTTP_STATUS_CONTINUE) {
+                break;
+            }
+            off += chunk;
+        }
+    }
+
+    ipp_t *resp = NULL;
+    if (st <= HTTP_STATUS_CONTINUE || st == HTTP_STATUS_OK) {
+        resp = cupsGetResponse(http, resource);
+        st = httpGetStatus(http);
+    }
+
+    ippDelete(req);
+    if (httpGetState(http) != HTTP_STATE_WAITING) {
+        httpFlush(http);
+    }
+
+    if (!resp) {
+        const char *cerr = cupsGetErrorString();
+        if (cerr && cerr[0]) {
+            set_err(err_buf, err_buf_len, cerr);
+        } else {
+            char msg[128];
+            snprintf(msg, sizeof(msg), "IPP document transfer failed (HTTP %d)", (int)st);
+            set_err(err_buf, err_buf_len, msg);
+        }
+    }
+
+    return resp;
+}
+
+static void add_job_template_attrs(ipp_t *req, const ImprintRasterConfig *cfg) {
+    if (cfg->media_name && cfg->media_name[0]) {
+        ippAddString(req, IPP_TAG_JOB, IPP_TAG_KEYWORD, "media", NULL, cfg->media_name);
+    }
+    ippAddString(
+        req,
+        IPP_TAG_JOB,
+        IPP_TAG_KEYWORD,
+        "print-color-mode",
+        NULL,
+        cfg->is_color ? "color" : "monochrome"
+    );
+    ippAddString(req, IPP_TAG_JOB, IPP_TAG_KEYWORD, "sides", NULL, "one-sided");
+    ippAddInteger(req, IPP_TAG_JOB, IPP_TAG_ENUM, "print-quality", IPP_QUALITY_NORMAL);
+}
+
+int imprint_submit_raster_page(
+    const char *uri,
+    const char *fallback_uri,
+    int timeout_ms,
+    const char *job_name,
+    const ImprintRasterConfig *cfg,
+    const uint8_t *cairo_xrgb_data,
+    int stride,
+    unsigned int width,
+    unsigned int height,
+    ImprintPrintResult *out,
+    char *err_buf,
+    size_t err_buf_len
+) {
+    if (!uri || !uri[0] || !cfg || !out) {
+        set_err(err_buf, err_buf_len, "Invalid arguments to submit raster page");
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    if (timeout_ms <= 0) {
+        timeout_ms = 30000;
+    }
+    if (!job_name || !job_name[0]) {
+        job_name = "Imprint Test Page";
+    }
+
+    uint8_t *raster_data = NULL;
+    size_t raster_len = 0;
+    if (imprint_encode_raster_page(
+            cfg, cairo_xrgb_data, stride, width, height, &raster_data, &raster_len, err_buf, err_buf_len
+        ) != 0) {
+        return -1;
+    }
+
+    char host[256];
+    int port = 631;
+    char resource[512];
+    char connect_uri[1024];
+    const char *active_uri = uri;
+
+    http_t *http = connect_uri_mdns_aware(
+        uri, timeout_ms, host, sizeof(host), &port, resource, sizeof(resource), connect_uri, sizeof(connect_uri)
+    );
+    if (!http && fallback_uri && fallback_uri[0]) {
+        active_uri = fallback_uri;
+        http = connect_uri_mdns_aware(
+            fallback_uri, timeout_ms, host, sizeof(host), &port, resource, sizeof(resource), connect_uri, sizeof(connect_uri)
+        );
+    }
+
+    if (!http) {
+        const char *cerr = cupsGetErrorString();
+        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : "Unable to connect to printer via IPP");
+        free(raster_data);
+        return -1;
+    }
+
+    const char *user = cupsGetUser();
+    if (!user || !user[0]) {
+        user = "imprint";
+    }
+
+    int job_id = 0;
+    bool use_print_job = !cfg->supports_create_job;
+
+    if (!use_print_job) {
+        ipp_t *cj_req = ippNewRequest(IPP_OP_CREATE_JOB);
+        ippAddString(cj_req, IPP_TAG_OPERATION, IPP_TAG_URI, "printer-uri", NULL, connect_uri);
+        ippAddString(cj_req, IPP_TAG_OPERATION, IPP_TAG_NAME, "requesting-user-name", NULL, user);
+        ippAddString(cj_req, IPP_TAG_OPERATION, IPP_TAG_NAME, "job-name", NULL, job_name);
+        add_job_template_attrs(cj_req, cfg);
+
+        ipp_t *cj_resp = cupsDoRequest(http, cj_req, resource);
+        if (!cj_resp) {
+            const char *cerr = cupsGetErrorString();
+            set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : "IPP Create-Job request failed");
+            httpClose(http);
+            free(raster_data);
+            return -1;
+        }
+
+        ipp_status_t status = ippGetStatusCode(cj_resp);
+        if (status == IPP_STATUS_ERROR_OPERATION_NOT_SUPPORTED) {
+            ippDelete(cj_resp);
+            use_print_job = true;
+        } else if (status > IPP_STATUS_OK_EVENTS_COMPLETE) {
+            const char *cerr = cupsGetErrorString();
+            set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : ippErrorString(status));
+            ippDelete(cj_resp);
+            httpClose(http);
+            free(raster_data);
+            return -1;
+        } else {
+            ipp_attribute_t *jid_attr = ippFindAttribute(cj_resp, "job-id", IPP_TAG_INTEGER);
+            if (!jid_attr) {
+                set_err(err_buf, err_buf_len, "Printer did not return job-id for Create-Job");
+                ippDelete(cj_resp);
+                httpClose(http);
+                free(raster_data);
+                return -1;
+            }
+            job_id = ippGetInteger(jid_attr, 0);
+            ippDelete(cj_resp);
+
+            ipp_t *sd_req = ippNewRequest(IPP_OP_SEND_DOCUMENT);
+            ippAddString(sd_req, IPP_TAG_OPERATION, IPP_TAG_URI, "printer-uri", NULL, connect_uri);
+            ippAddInteger(sd_req, IPP_TAG_OPERATION, IPP_TAG_INTEGER, "job-id", job_id);
+            ippAddString(sd_req, IPP_TAG_OPERATION, IPP_TAG_NAME, "requesting-user-name", NULL, user);
+            ippAddString(sd_req, IPP_TAG_OPERATION, IPP_TAG_NAME, "document-name", NULL, job_name);
+            ippAddString(sd_req, IPP_TAG_OPERATION, IPP_TAG_MIMETYPE, "document-format", NULL, cfg->document_format);
+            ippAddBoolean(sd_req, IPP_TAG_OPERATION, "last-document", true);
+
+            ipp_t *sd_resp = send_ipp_with_doc(http, sd_req, resource, raster_data, raster_len, err_buf, err_buf_len);
+            if (!sd_resp) {
+                httpClose(http);
+                free(raster_data);
+                return -1;
+            }
+
+            ipp_status_t sd_status = ippGetStatusCode(sd_resp);
+            if (sd_status > IPP_STATUS_OK_EVENTS_COMPLETE) {
+                const char *cerr = cupsGetErrorString();
+                set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : ippErrorString(sd_status));
+                ippDelete(sd_resp);
+                httpClose(http);
+                free(raster_data);
+                return -1;
+            }
+            ippDelete(sd_resp);
+        }
+    }
+
+    if (use_print_job) {
+        ipp_t *pj_req = ippNewRequest(IPP_OP_PRINT_JOB);
+        ippAddString(pj_req, IPP_TAG_OPERATION, IPP_TAG_URI, "printer-uri", NULL, connect_uri);
+        ippAddString(pj_req, IPP_TAG_OPERATION, IPP_TAG_NAME, "requesting-user-name", NULL, user);
+        ippAddString(pj_req, IPP_TAG_OPERATION, IPP_TAG_NAME, "job-name", NULL, job_name);
+        ippAddString(pj_req, IPP_TAG_OPERATION, IPP_TAG_MIMETYPE, "document-format", NULL, cfg->document_format);
+        add_job_template_attrs(pj_req, cfg);
+
+        ipp_t *pj_resp = send_ipp_with_doc(http, pj_req, resource, raster_data, raster_len, err_buf, err_buf_len);
+        if (!pj_resp) {
+            httpClose(http);
+            free(raster_data);
+            return -1;
+        }
+
+        ipp_status_t pj_status = ippGetStatusCode(pj_resp);
+        if (pj_status > IPP_STATUS_OK_EVENTS_COMPLETE) {
+            const char *cerr = cupsGetErrorString();
+            set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : ippErrorString(pj_status));
+            ippDelete(pj_resp);
+            httpClose(http);
+            free(raster_data);
+            return -1;
+        }
+
+        ipp_attribute_t *jid_attr = ippFindAttribute(pj_resp, "job-id", IPP_TAG_INTEGER);
+        job_id = jid_attr ? ippGetInteger(jid_attr, 0) : 0;
+        ippDelete(pj_resp);
+    }
+
+    out->job_id = job_id;
+    out->bytes_sent = raster_len;
+    out->active_uri = xstrdup(active_uri);
+    out->document_format = xstrdup(cfg->document_format);
+
+    httpClose(http);
+    free(raster_data);
+    return 0;
+}
+
+void imprint_free_print_result(ImprintPrintResult *res) {
+    if (!res) {
+        return;
+    }
+    free(res->active_uri);
+    free(res->document_format);
+    memset(res, 0, sizeof(*res));
 }

@@ -1,6 +1,6 @@
 use std::ffi::{CStr, CString};
 use std::fmt;
-use std::os::raw::{c_char, c_int};
+use std::os::raw::{c_char, c_int, c_uint};
 
 #[repr(C)]
 struct ImprintDiscoveredPrinter {
@@ -63,6 +63,30 @@ struct ImprintPrinterDetails {
     num_markers: usize,
 }
 
+#[repr(C)]
+struct ImprintRasterConfig {
+    active_uri: *mut c_char,
+    document_format: *mut c_char,
+    raster_type: *mut c_char,
+    media_name: *mut c_char,
+    media_width_mm100: c_int,
+    media_length_mm100: c_int,
+    xdpi: c_int,
+    ydpi: c_int,
+    pixel_width: c_uint,
+    pixel_height: c_uint,
+    is_color: c_int,
+    supports_create_job: c_int,
+}
+
+#[repr(C)]
+struct ImprintPrintResult {
+    job_id: c_int,
+    bytes_sent: usize,
+    active_uri: *mut c_char,
+    document_format: *mut c_char,
+}
+
 unsafe extern "C" {
     fn imprint_cups_version() -> *const c_char;
     fn imprint_discover_printers(
@@ -81,6 +105,42 @@ unsafe extern "C" {
         err_buf_len: usize,
     ) -> c_int;
     fn imprint_free_printer_details(details: *mut ImprintPrinterDetails);
+    fn imprint_query_raster_config(
+        uri: *const c_char,
+        fallback_uri: *const c_char,
+        timeout_ms: c_int,
+        out: *mut ImprintRasterConfig,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
+    fn imprint_free_raster_config(cfg: *mut ImprintRasterConfig);
+    fn imprint_encode_raster_page(
+        cfg: *const ImprintRasterConfig,
+        cairo_xrgb_data: *const u8,
+        stride: c_int,
+        width: c_uint,
+        height: c_uint,
+        out_data: *mut *mut u8,
+        out_len: *mut usize,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
+    fn imprint_free_buffer(buf: *mut u8);
+    fn imprint_submit_raster_page(
+        uri: *const c_char,
+        fallback_uri: *const c_char,
+        timeout_ms: c_int,
+        job_name: *const c_char,
+        cfg: *const ImprintRasterConfig,
+        cairo_xrgb_data: *const u8,
+        stride: c_int,
+        width: c_uint,
+        height: c_uint,
+        out: *mut ImprintPrintResult,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
+    fn imprint_free_print_result(res: *mut ImprintPrintResult);
 }
 
 #[derive(Debug, Clone)]
@@ -204,6 +264,31 @@ pub struct PrinterDetails {
     pub print_qualities: Option<String>,
     pub media_types: Option<String>,
     pub markers: Vec<MarkerInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RasterConfig {
+    pub active_uri: String,
+    pub document_format: String,
+    pub raster_type: String,
+    pub media_name: String,
+    pub media_width_mm100: i32,
+    pub media_length_mm100: i32,
+    pub xdpi: i32,
+    pub ydpi: i32,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub is_color: bool,
+    pub supports_create_job: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrintJobResult {
+    pub job_id: i32,
+    pub bytes_sent: usize,
+    pub active_uri: String,
+    pub document_format: String,
+    pub raster_config: RasterConfig,
 }
 
 unsafe fn ptr_to_opt_string(ptr: *const c_char) -> Option<String> {
@@ -376,6 +461,271 @@ pub fn probe_printer(
 
     unsafe { imprint_free_printer_details(&mut raw) };
     Ok(details)
+}
+
+fn c_err_message(err_buf: &[u8], fallback: &str) -> CupsError {
+    let msg = unsafe { CStr::from_ptr(err_buf.as_ptr() as *const c_char) }
+        .to_string_lossy()
+        .into_owned();
+    CupsError {
+        message: if msg.is_empty() {
+            fallback.to_string()
+        } else {
+            msg
+        },
+    }
+}
+
+struct OwnedCRasterConfig {
+    _active_uri: CString,
+    _document_format: CString,
+    _raster_type: CString,
+    _media_name: CString,
+    raw: ImprintRasterConfig,
+}
+
+impl OwnedCRasterConfig {
+    fn new(cfg: &RasterConfig) -> Result<Self, CupsError> {
+        let active_uri = CString::new(cfg.active_uri.as_str()).map_err(|_| CupsError {
+            message: "Active URI contains invalid NUL byte".to_string(),
+        })?;
+        let document_format = CString::new(cfg.document_format.as_str()).map_err(|_| CupsError {
+            message: "Document format contains invalid NUL byte".to_string(),
+        })?;
+        let raster_type = CString::new(cfg.raster_type.as_str()).map_err(|_| CupsError {
+            message: "Raster type contains invalid NUL byte".to_string(),
+        })?;
+        let media_name = CString::new(cfg.media_name.as_str()).map_err(|_| CupsError {
+            message: "Media name contains invalid NUL byte".to_string(),
+        })?;
+
+        let raw = ImprintRasterConfig {
+            active_uri: active_uri.as_ptr() as *mut c_char,
+            document_format: document_format.as_ptr() as *mut c_char,
+            raster_type: raster_type.as_ptr() as *mut c_char,
+            media_name: media_name.as_ptr() as *mut c_char,
+            media_width_mm100: cfg.media_width_mm100 as c_int,
+            media_length_mm100: cfg.media_length_mm100 as c_int,
+            xdpi: cfg.xdpi as c_int,
+            ydpi: cfg.ydpi as c_int,
+            pixel_width: cfg.pixel_width as c_uint,
+            pixel_height: cfg.pixel_height as c_uint,
+            is_color: if cfg.is_color { 1 } else { 0 },
+            supports_create_job: if cfg.supports_create_job { 1 } else { 0 },
+        };
+
+        Ok(Self {
+            _active_uri: active_uri,
+            _document_format: document_format,
+            _raster_type: raster_type,
+            _media_name: media_name,
+            raw,
+        })
+    }
+}
+
+pub fn query_raster_config(
+    uri: &str,
+    fallback_uri: Option<&str>,
+    timeout_ms: i32,
+) -> Result<RasterConfig, CupsError> {
+    let c_uri = CString::new(uri).map_err(|_| CupsError {
+        message: "Printer URI contains invalid NUL byte".to_string(),
+    })?;
+    let c_fallback = match fallback_uri {
+        Some(f) if !f.is_empty() => Some(CString::new(f).map_err(|_| CupsError {
+            message: "Fallback URI contains invalid NUL byte".to_string(),
+        })?),
+        _ => None,
+    };
+
+    let mut raw = unsafe { std::mem::zeroed::<ImprintRasterConfig>() };
+    let mut err_buf = vec![0u8; 512];
+
+    let rc = unsafe {
+        imprint_query_raster_config(
+            c_uri.as_ptr(),
+            c_fallback.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            timeout_ms as c_int,
+            &mut raw,
+            err_buf.as_mut_ptr() as *mut c_char,
+            err_buf.len(),
+        )
+    };
+
+    if rc != 0 {
+        unsafe { imprint_free_raster_config(&mut raw) };
+        return Err(c_err_message(&err_buf, "Failed to negotiate raster format"));
+    }
+
+    let cfg = RasterConfig {
+        active_uri: unsafe { ptr_to_opt_string(raw.active_uri) }.unwrap_or_else(|| uri.to_string()),
+        document_format: unsafe { ptr_to_opt_string(raw.document_format) }.unwrap_or_default(),
+        raster_type: unsafe { ptr_to_opt_string(raw.raster_type) }.unwrap_or_default(),
+        media_name: unsafe { ptr_to_opt_string(raw.media_name) }.unwrap_or_default(),
+        media_width_mm100: raw.media_width_mm100 as i32,
+        media_length_mm100: raw.media_length_mm100 as i32,
+        xdpi: raw.xdpi as i32,
+        ydpi: raw.ydpi as i32,
+        pixel_width: raw.pixel_width as u32,
+        pixel_height: raw.pixel_height as u32,
+        is_color: raw.is_color != 0,
+        supports_create_job: raw.supports_create_job != 0,
+    };
+
+    unsafe { imprint_free_raster_config(&mut raw) };
+    Ok(cfg)
+}
+
+fn validate_surface_slice(
+    cairo_xrgb_data: &[u8],
+    stride: i32,
+    width: u32,
+    height: u32,
+) -> Result<(), CupsError> {
+    if stride <= 0 || width == 0 || height == 0 {
+        return Err(CupsError {
+            message: "Invalid image dimensions or stride".to_string(),
+        });
+    }
+    let min_stride = (width as usize).saturating_mul(4);
+    if (stride as usize) < min_stride {
+        return Err(CupsError {
+            message: "Image stride is smaller than row width".to_string(),
+        });
+    }
+    let required = (stride as usize).saturating_mul(height as usize);
+    if cairo_xrgb_data.len() < required {
+        return Err(CupsError {
+            message: "Image buffer is smaller than expected surface size".to_string(),
+        });
+    }
+    Ok(())
+}
+
+pub fn encode_raster_page(
+    cfg: &RasterConfig,
+    cairo_xrgb_data: &[u8],
+    stride: i32,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, CupsError> {
+    validate_surface_slice(cairo_xrgb_data, stride, width, height)?;
+    let c_cfg = OwnedCRasterConfig::new(cfg)?;
+    let mut out_ptr: *mut u8 = std::ptr::null_mut();
+    let mut out_len: usize = 0;
+    let mut err_buf = vec![0u8; 512];
+
+    let rc = unsafe {
+        imprint_encode_raster_page(
+            &c_cfg.raw,
+            cairo_xrgb_data.as_ptr(),
+            stride as c_int,
+            width as c_uint,
+            height as c_uint,
+            &mut out_ptr,
+            &mut out_len,
+            err_buf.as_mut_ptr() as *mut c_char,
+            err_buf.len(),
+        )
+    };
+
+    if rc != 0 || out_ptr.is_null() {
+        if !out_ptr.is_null() {
+            unsafe { imprint_free_buffer(out_ptr) };
+        }
+        return Err(c_err_message(&err_buf, "Failed to encode raster page"));
+    }
+
+    let encoded = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
+    unsafe { imprint_free_buffer(out_ptr) };
+    Ok(encoded)
+}
+
+pub fn submit_raster_page(
+    uri: &str,
+    fallback_uri: Option<&str>,
+    timeout_ms: i32,
+    job_name: &str,
+    cfg: &RasterConfig,
+    cairo_xrgb_data: &[u8],
+    stride: i32,
+    width: u32,
+    height: u32,
+) -> Result<PrintJobResult, CupsError> {
+    validate_surface_slice(cairo_xrgb_data, stride, width, height)?;
+    let c_uri = CString::new(uri).map_err(|_| CupsError {
+        message: "Printer URI contains invalid NUL byte".to_string(),
+    })?;
+    let c_fallback = match fallback_uri {
+        Some(f) if !f.is_empty() => Some(CString::new(f).map_err(|_| CupsError {
+            message: "Fallback URI contains invalid NUL byte".to_string(),
+        })?),
+        _ => None,
+    };
+    let c_job_name = CString::new(job_name).map_err(|_| CupsError {
+        message: "Job name contains invalid NUL byte".to_string(),
+    })?;
+    let c_cfg = OwnedCRasterConfig::new(cfg)?;
+
+    let mut raw = unsafe { std::mem::zeroed::<ImprintPrintResult>() };
+    let mut err_buf = vec![0u8; 512];
+
+    let rc = unsafe {
+        imprint_submit_raster_page(
+            c_uri.as_ptr(),
+            c_fallback.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            timeout_ms as c_int,
+            c_job_name.as_ptr(),
+            &c_cfg.raw,
+            cairo_xrgb_data.as_ptr(),
+            stride as c_int,
+            width as c_uint,
+            height as c_uint,
+            &mut raw,
+            err_buf.as_mut_ptr() as *mut c_char,
+            err_buf.len(),
+        )
+    };
+
+    if rc != 0 {
+        unsafe { imprint_free_print_result(&mut raw) };
+        return Err(c_err_message(&err_buf, "Failed to submit IPP print job"));
+    }
+
+    let result = PrintJobResult {
+        job_id: raw.job_id as i32,
+        bytes_sent: raw.bytes_sent,
+        active_uri: unsafe { ptr_to_opt_string(raw.active_uri) }
+            .unwrap_or_else(|| cfg.active_uri.clone()),
+        document_format: unsafe { ptr_to_opt_string(raw.document_format) }
+            .unwrap_or_else(|| cfg.document_format.clone()),
+        raster_config: cfg.clone(),
+    };
+
+    unsafe { imprint_free_print_result(&mut raw) };
+    Ok(result)
+}
+
+pub fn supports_driverless_raster(details: &PrinterDetails) -> bool {
+    let Some(formats) = details.document_formats.as_deref() else {
+        return false;
+    };
+    formats.split(',').any(|fmt| {
+        let trimmed = fmt.trim();
+        trimmed.eq_ignore_ascii_case("image/pwg-raster")
+            || trimmed.eq_ignore_ascii_case("image/urf")
+    })
+}
+
+pub fn format_bytes(bytes: usize) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.2} MiB", bytes as f64 / (1024.0 * 1024.0))
+    }
 }
 
 /// Normalizes a user-supplied IP address, hostname, or IPP/IPPS URI into a primary URI
@@ -551,5 +901,47 @@ mod tests {
         assert!(summary.contains("PWG Raster (300dpi, 600dpi)"));
         assert!(summary.contains("Apple Raster (URF)"));
         assert!(summary.contains("Direct JPEG"));
+    }
+
+    #[test]
+    fn test_supports_driverless_raster_and_format_bytes() {
+        let mut details = PrinterDetails {
+            active_uri: "ipps://192.168.15.161:631/ipp/print".to_string(),
+            resolved_ip: "192.168.15.161".to_string(),
+            name: None,
+            make_and_model: None,
+            info: None,
+            location: None,
+            uuid: None,
+            firmware: None,
+            supply_info_uri: None,
+            more_info_uri: None,
+            state: PrinterState::Idle,
+            state_reasons: None,
+            color_mode_default: None,
+            document_formats: Some("application/pdf, image/pwg-raster".to_string()),
+            pwg_resolutions: None,
+            printer_resolutions: None,
+            urf_supported: None,
+            color_modes: None,
+            sides_supported: None,
+            print_qualities: None,
+            media_types: None,
+            markers: vec![],
+        };
+        assert!(supports_driverless_raster(&details));
+
+        details.document_formats = Some("image/urf".to_string());
+        assert!(supports_driverless_raster(&details));
+
+        details.document_formats = Some("application/postscript, image/jpeg".to_string());
+        assert!(!supports_driverless_raster(&details));
+
+        details.document_formats = None;
+        assert!(!supports_driverless_raster(&details));
+
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(2048), "2.0 KiB");
+        assert_eq!(format_bytes(1024 * 1024 * 3 / 2), "1.50 MiB");
     }
 }

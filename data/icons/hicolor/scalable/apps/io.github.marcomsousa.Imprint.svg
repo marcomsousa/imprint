@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bodyGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3584e4"/>
+      <stop offset="100%" stop-color="#1c71d8"/>
+    </linearGradient>
+    <linearGradient id="paperGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#deddda"/>
+    </linearGradient>
+  </defs>
+  <!-- Top paper input tray -->
+  <rect x="34" y="14" width="60" height="34" rx="4" fill="#c0bfbc"/>
+  <rect x="38" y="18" width="52" height="28" rx="2" fill="url(#paperGrad)"/>
+  <!-- Printer body -->
+  <rect x="14" y="42" width="100" height="48" rx="12" fill="url(#bodyGrad)"/>
+  <rect x="14" y="74" width="100" height="16" rx="6" fill="#1a5fb4"/>
+  <!-- Front slot -->
+  <rect x="28" y="66" width="72" height="12" rx="4" fill="#241f31"/>
+  <!-- Status LED -->
+  <circle cx="96" cy="54" r="4" fill="#8ff0a4"/>
+  <!-- Printed output sheet -->
+  <rect x="36" y="72" width="56" height="42" rx="4" fill="#ffffff" stroke="#c0bfbc" stroke-width="2"/>
+  <!-- Printed lines -->
+  <rect x="46" y="82" width="36" height="4" rx="2" fill="#3584e4"/>
+  <rect x="46" y="91" width="28" height="3.5" rx="1.75" fill="#9a9996"/>
+  <rect x="46" y="99" width="32" height="3.5" rx="1.75" fill="#9a9996"/>
+  <!-- Cyan/Magenta/Yellow ink dots -->
+  <circle cx="28" cy="54" r="3" fill="#62a0ea"/>
+  <circle cx="38" cy="54" r="3" fill="#f66151"/>
+  <circle cx="48" cy="54" r="3" fill="#f6d32d"/>
+</svg>

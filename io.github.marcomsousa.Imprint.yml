@@ -1,0 +1,65 @@
+id: io.github.marcomsousa.Imprint
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: imprint
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --share=network
+  - --system-talk-name=org.freedesktop.Avahi
+
+modules:
+  - name: libcups
+    buildsystem: autotools
+    config-opts:
+      - --with-dnssd=avahi
+      - --with-tls=gnutls
+      - --with-pdfrip=none
+      - --sysconfdir=/app/etc
+      - --localstatedir=/app/var
+    cleanup:
+      - /bin
+      - /include
+      - /lib/pkgconfig
+      - /share/man
+      - '*.a'
+      - '*.la'
+    sources:
+      - type: archive
+        url: https://github.com/OpenPrinting/libcups/releases/download/v3.0.5/libcups-3.0.5-source.tar.gz
+        sha256: ac7518fcdf363f55b2b5962fc9acea9c978ee535b80952b5886804d6a23f9159
+
+  - name: imprint
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/imprint/cargo
+        PKG_CONFIG_PATH: /app/lib/pkgconfig
+    build-commands:
+      - cargo --offline build --release --verbose
+      - install -Dm755 target/release/imprint /app/bin/imprint
+      - install -Dm644 data/io.github.marcomsousa.Imprint.desktop /app/share/applications/io.github.marcomsousa.Imprint.desktop
+      - install -Dm644 data/io.github.marcomsousa.Imprint.metainfo.xml /app/share/metainfo/io.github.marcomsousa.Imprint.metainfo.xml
+      - install -Dm644 data/icons/hicolor/scalable/apps/io.github.marcomsousa.Imprint.svg /app/share/icons/hicolor/scalable/apps/io.github.marcomsousa.Imprint.svg
+      - install -Dm644 data/icons/hicolor/symbolic/apps/io.github.marcomsousa.Imprint-symbolic.svg /app/share/icons/hicolor/symbolic/apps/io.github.marcomsousa.Imprint-symbolic.svg
+    sources:
+      - type: dir
+        path: .
+        skip:
+          - .git
+          - target
+          - builddir
+          - repo
+          - .flatpak-builder
+          - build-aux/builddir
+          - build-aux/repo
+          - build-aux/.flatpak-builder
+          - PLAN.md
+      - build-aux/cargo-sources.json

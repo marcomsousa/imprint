@@ -1,0 +1,989 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use adw::prelude::*;
+use gtk4::{self as gtk, gdk, gio, glib};
+use libadwaita as adw;
+
+use crate::cups::{
+    self, DiscoveredPrinter, PrinterDetails, PrinterState, best_raster_capability,
+    normalize_manual_uri,
+};
+
+const APP_ID: &str = "io.github.marcomsousa.Imprint";
+
+#[derive(Clone)]
+struct PrinterEntry {
+    discovered: DiscoveredPrinter,
+    details: Option<PrinterDetails>,
+}
+
+pub struct ImprintWindow {
+    pub window: adw::ApplicationWindow,
+    split_view: adw::NavigationSplitView,
+    sidebar_stack: gtk::Stack,
+    printer_list: gtk::ListBox,
+    detail_stack: gtk::Stack,
+    detail_page: adw::NavigationPage,
+    detail_container: adw::Bin,
+    error_page: adw::StatusPage,
+    refresh_button: gtk::Button,
+    reprobe_button: gtk::Button,
+    printers: Rc<RefCell<Vec<PrinterEntry>>>,
+    selected_index: Rc<RefCell<Option<usize>>>,
+    discovering: Rc<RefCell<bool>>,
+}
+
+impl ImprintWindow {
+    pub fn new(app: &adw::Application) -> Rc<Self> {
+        let window = adw::ApplicationWindow::builder()
+            .application(app)
+            .title("Imprint")
+            .default_width(980)
+            .default_height(660)
+            .width_request(360)
+            .height_request(480)
+            .build();
+
+        // Sidebar header & controls
+        let sidebar_header = adw::HeaderBar::new();
+        let refresh_button = gtk::Button::builder()
+            .icon_name("view-refresh-symbolic")
+            .tooltip_text("Scan network for printers")
+            .build();
+        let add_button = gtk::Button::builder()
+            .icon_name("list-add-symbolic")
+            .tooltip_text("Add printer by IP address or URI")
+            .build();
+
+        let menu = gio::Menu::new();
+        menu.append(Some("About Imprint"), Some("app.about"));
+        let menu_button = gtk::MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            .menu_model(&menu)
+            .tooltip_text("Main Menu")
+            .build();
+
+        sidebar_header.pack_start(&refresh_button);
+        sidebar_header.pack_start(&add_button);
+        sidebar_header.pack_end(&menu_button);
+
+        // Sidebar stack: scanning / empty / list
+        let sidebar_stack = gtk::Stack::new();
+        sidebar_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+        sidebar_stack.set_vexpand(true);
+
+        let scanning_spinner = adw::Spinner::new();
+        scanning_spinner.set_width_request(32);
+        scanning_spinner.set_height_request(32);
+        let scanning_page = adw::StatusPage::builder()
+            .title("Scanning Network")
+            .description("Looking for IPP and IPPS printers via DNS-SD…")
+            .child(&scanning_spinner)
+            .build();
+
+        let empty_actions = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(12)
+            .halign(gtk::Align::Center)
+            .build();
+        let empty_retry_btn = gtk::Button::builder()
+            .label("Scan Again")
+            .css_classes(["suggested-action", "pill"])
+            .build();
+        let empty_add_btn = gtk::Button::builder()
+            .label("Add by IP/URI")
+            .css_classes(["pill"])
+            .build();
+        empty_actions.append(&empty_retry_btn);
+        empty_actions.append(&empty_add_btn);
+
+        let empty_page = adw::StatusPage::builder()
+            .icon_name("io.github.marcomsousa.Imprint-symbolic")
+            .title("No Printers Found")
+            .description("Ensure your printer is powered on and connected to the same local network, or add it manually by IP.")
+            .child(&empty_actions)
+            .build();
+
+        let printer_list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::Single)
+            .css_classes(["navigation-sidebar"])
+            .build();
+        let list_scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .child(&printer_list)
+            .build();
+
+        sidebar_stack.add_named(&scanning_page, Some("scanning"));
+        sidebar_stack.add_named(&empty_page, Some("empty"));
+        sidebar_stack.add_named(&list_scroll, Some("list"));
+
+        let sidebar_toolbar = adw::ToolbarView::new();
+        sidebar_toolbar.add_top_bar(&sidebar_header);
+        sidebar_toolbar.set_content(Some(&sidebar_stack));
+
+        let sidebar_page = adw::NavigationPage::builder()
+            .title("Printers")
+            .child(&sidebar_toolbar)
+            .build();
+
+        // Detail header & stack
+        let detail_header = adw::HeaderBar::new();
+        let reprobe_button = gtk::Button::builder()
+            .icon_name("view-refresh-symbolic")
+            .tooltip_text("Refresh printer IPP attributes")
+            .visible(false)
+            .build();
+        detail_header.pack_end(&reprobe_button);
+
+        let detail_stack = gtk::Stack::new();
+        detail_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+        detail_stack.set_vexpand(true);
+
+        let placeholder_page = adw::StatusPage::builder()
+            .icon_name("io.github.marcomsousa.Imprint-symbolic")
+            .title("Select a Printer")
+            .description("Choose a discovered printer on the left to inspect its live IPP status, ink levels, and driverless capabilities.")
+            .build();
+
+        let loading_spinner = adw::Spinner::new();
+        loading_spinner.set_width_request(36);
+        loading_spinner.set_height_request(36);
+        let loading_page = adw::StatusPage::builder()
+            .title("Querying Printer")
+            .description("Fetching live IPP attributes over the network…")
+            .child(&loading_spinner)
+            .build();
+
+        let error_retry_btn = gtk::Button::builder()
+            .label("Retry")
+            .halign(gtk::Align::Center)
+            .css_classes(["suggested-action", "pill"])
+            .build();
+        let error_page = adw::StatusPage::builder()
+            .icon_name("dialog-warning-symbolic")
+            .title("Connection Failed")
+            .description("Could not query IPP attributes from this printer.")
+            .child(&error_retry_btn)
+            .build();
+
+        let detail_container = adw::Bin::builder()
+            .vexpand(true)
+            .build();
+
+        detail_stack.add_named(&placeholder_page, Some("placeholder"));
+        detail_stack.add_named(&loading_page, Some("loading"));
+        detail_stack.add_named(&error_page, Some("error"));
+        detail_stack.add_named(&detail_container, Some("details"));
+        detail_stack.set_visible_child_name("placeholder");
+
+        let detail_toolbar = adw::ToolbarView::new();
+        detail_toolbar.add_top_bar(&detail_header);
+        detail_toolbar.set_content(Some(&detail_stack));
+
+        let detail_page = adw::NavigationPage::builder()
+            .title("Printer Details")
+            .child(&detail_toolbar)
+            .build();
+
+        let split_view = adw::NavigationSplitView::new();
+        split_view.set_sidebar(Some(&sidebar_page));
+        split_view.set_content(Some(&detail_page));
+        split_view.set_min_sidebar_width(270.0);
+        split_view.set_max_sidebar_width(360.0);
+
+        let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            640.0,
+            adw::LengthUnit::Sp,
+        ));
+        breakpoint.add_setter(&split_view, "collapsed", Some(&true.to_value()));
+        window.add_breakpoint(breakpoint);
+
+        window.set_content(Some(&split_view));
+
+        let state = Rc::new(Self {
+            window,
+            split_view,
+            sidebar_stack,
+            printer_list,
+            detail_stack,
+            detail_page,
+            detail_container,
+            error_page,
+            refresh_button,
+            reprobe_button,
+            printers: Rc::new(RefCell::new(Vec::new())),
+            selected_index: Rc::new(RefCell::new(None)),
+            discovering: Rc::new(RefCell::new(false)),
+        });
+
+        state.wire_signals(&add_button, &empty_retry_btn, &empty_add_btn, &error_retry_btn);
+        state.start_discovery();
+        state
+    }
+
+    fn wire_signals(
+        self: &Rc<Self>,
+        add_button: &gtk::Button,
+        empty_retry_btn: &gtk::Button,
+        empty_add_btn: &gtk::Button,
+        error_retry_btn: &gtk::Button,
+    ) {
+        let this = Rc::clone(self);
+        self.refresh_button.connect_clicked(move |_| {
+            this.start_discovery();
+        });
+
+        let this = Rc::clone(self);
+        empty_retry_btn.connect_clicked(move |_| {
+            this.start_discovery();
+        });
+
+        let this = Rc::clone(self);
+        add_button.connect_clicked(move |_| {
+            this.show_manual_add_dialog();
+        });
+
+        let this = Rc::clone(self);
+        empty_add_btn.connect_clicked(move |_| {
+            this.show_manual_add_dialog();
+        });
+
+        let this = Rc::clone(self);
+        self.reprobe_button.connect_clicked(move |_| {
+            if let Some(idx) = *this.selected_index.borrow() {
+                this.probe_printer_at(idx, true);
+            }
+        });
+
+        let this = Rc::clone(self);
+        error_retry_btn.connect_clicked(move |_| {
+            if let Some(idx) = *this.selected_index.borrow() {
+                this.probe_printer_at(idx, true);
+            }
+        });
+
+        let this = Rc::clone(self);
+        self.printer_list.connect_row_selected(move |_, row| {
+            let Some(row) = row else {
+                return;
+            };
+            let idx = row.index();
+            if idx >= 0 {
+                this.on_printer_selected(idx as usize);
+            }
+        });
+    }
+
+    pub fn start_discovery(self: &Rc<Self>) {
+        if *self.discovering.borrow() {
+            return;
+        }
+        *self.discovering.borrow_mut() = true;
+        self.refresh_button.set_sensitive(false);
+
+        if self.printers.borrow().is_empty() {
+            self.sidebar_stack.set_visible_child_name("scanning");
+        }
+
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let res = cups::discover_printers(5000);
+            let _ = tx.send(res);
+        });
+
+        let this = Rc::clone(self);
+        glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
+            Ok(result) => {
+                *this.discovering.borrow_mut() = false;
+                this.refresh_button.set_sensitive(true);
+                this.handle_discovery_result(result);
+                glib::ControlFlow::Break
+            }
+            Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                *this.discovering.borrow_mut() = false;
+                this.refresh_button.set_sensitive(true);
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
+    fn handle_discovery_result(
+        self: &Rc<Self>,
+        result: Result<Vec<DiscoveredPrinter>, cups::CupsError>,
+    ) {
+        match result {
+            Ok(discovered) => {
+                // Preserve any manually added printers that aren't already in the mDNS result
+                let manual_entries: Vec<PrinterEntry> = self
+                    .printers
+                    .borrow()
+                    .iter()
+                    .filter(|entry| {
+                        entry.discovered.is_manual
+                            && !discovered
+                                .iter()
+                                .any(|d| d.uri == entry.discovered.uri || d.host == entry.discovered.host)
+                    })
+                    .cloned()
+                    .collect();
+
+                let mut entries: Vec<PrinterEntry> = discovered
+                    .into_iter()
+                    .map(|d| PrinterEntry {
+                        discovered: d,
+                        details: None,
+                    })
+                    .collect();
+                entries.extend(manual_entries);
+
+                *self.printers.borrow_mut() = entries;
+                self.rebuild_sidebar();
+            }
+            Err(err) => {
+                if self.printers.borrow().is_empty() {
+                    self.sidebar_stack.set_visible_child_name("empty");
+                }
+                self.error_page.set_title("Network Discovery Error");
+                self.error_page.set_description(Some(&err.message));
+                self.detail_stack.set_visible_child_name("error");
+            }
+        }
+    }
+
+    fn rebuild_sidebar(self: &Rc<Self>) {
+        while let Some(child) = self.printer_list.first_child() {
+            self.printer_list.remove(&child);
+        }
+
+        let printers = self.printers.borrow();
+        if printers.is_empty() {
+            self.sidebar_stack.set_visible_child_name("empty");
+            self.detail_stack.set_visible_child_name("placeholder");
+            self.reprobe_button.set_visible(false);
+            *self.selected_index.borrow_mut() = None;
+            return;
+        }
+
+        for entry in printers.iter() {
+            let p = &entry.discovered;
+            let subtitle = p
+                .make_and_model
+                .as_deref()
+                .filter(|s| !s.eq_ignore_ascii_case(&p.name))
+                .unwrap_or(&p.host);
+
+            let row = adw::ActionRow::builder()
+                .title(glib::markup_escape_text(&p.name))
+                .subtitle(glib::markup_escape_text(subtitle))
+                .build();
+
+            let icon = gtk::Image::from_icon_name("io.github.marcomsousa.Imprint-symbolic");
+            row.add_prefix(&icon);
+
+            let proto_badge = gtk::Label::builder()
+                .label(if p.is_ipps { "IPPS" } else { "IPP" })
+                .valign(gtk::Align::Center)
+                .css_classes(if p.is_ipps {
+                    ["badge-pill", "badge-ipps"]
+                } else {
+                    ["badge-pill", "badge-ipp"]
+                })
+                .build();
+            row.add_suffix(&proto_badge);
+
+            self.printer_list.append(&row);
+        }
+
+        drop(printers);
+        self.sidebar_stack.set_visible_child_name("list");
+
+        if let Some(first_row) = self.printer_list.row_at_index(0) {
+            self.printer_list.select_row(Some(&first_row));
+        }
+    }
+
+    fn on_printer_selected(self: &Rc<Self>, idx: usize) {
+        let len = self.printers.borrow().len();
+        if idx >= len {
+            return;
+        }
+        *self.selected_index.borrow_mut() = Some(idx);
+        self.split_view.set_show_content(true);
+        self.reprobe_button.set_visible(true);
+
+        let name = self.printers.borrow()[idx].discovered.name.clone();
+        self.detail_page.set_title(&name);
+
+        let cached_details = self.printers.borrow()[idx].details.clone();
+        if let Some(details) = cached_details {
+            self.render_details(&self.printers.borrow()[idx].discovered, &details);
+        } else {
+            self.probe_printer_at(idx, false);
+        }
+    }
+
+    fn probe_printer_at(self: &Rc<Self>, idx: usize, force_refresh: bool) {
+        let discovered = {
+            let printers = self.printers.borrow();
+            let Some(entry) = printers.get(idx) else {
+                return;
+            };
+            if !force_refresh {
+                if let Some(details) = &entry.details {
+                    self.render_details(&entry.discovered, details);
+                    return;
+                }
+            }
+            entry.discovered.clone()
+        };
+
+        self.detail_stack.set_visible_child_name("loading");
+        self.reprobe_button.set_sensitive(false);
+
+        let uri = discovered.uri.clone();
+        let fallback = discovered.fallback_uri.clone();
+        let (tx, rx) = mpsc::channel();
+
+        std::thread::spawn(move || {
+            let res = cups::probe_printer(&uri, fallback.as_deref(), 5000);
+            let _ = tx.send(res);
+        });
+
+        let this = Rc::clone(self);
+        glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
+            Ok(result) => {
+                this.reprobe_button.set_sensitive(true);
+                match result {
+                    Ok(details) => {
+                        if let Some(entry) = this.printers.borrow_mut().get_mut(idx) {
+                            entry.details = Some(details.clone());
+                        }
+                        if *this.selected_index.borrow() == Some(idx) {
+                            this.render_details(&discovered, &details);
+                        }
+                    }
+                    Err(err) => {
+                        if *this.selected_index.borrow() == Some(idx) {
+                            this.error_page.set_title("Could Not Reach Printer");
+                            this.error_page.set_description(Some(&format!(
+                                "Failed querying {}:\n{}",
+                                discovered.uri, err.message
+                            )));
+                            this.detail_stack.set_visible_child_name("error");
+                        }
+                    }
+                }
+                glib::ControlFlow::Break
+            }
+            Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                this.reprobe_button.set_sensitive(true);
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
+    fn render_details(self: &Rc<Self>, discovered: &DiscoveredPrinter, details: &PrinterDetails) {
+        let prefs = adw::PreferencesPage::new();
+
+        // 1. Overview & Connection
+        let overview_group = adw::PreferencesGroup::builder()
+            .title("Overview &amp; Connection")
+            .build();
+
+        let model = details
+            .make_and_model
+            .as_deref()
+            .or(discovered.make_and_model.as_deref())
+            .unwrap_or(&discovered.name);
+        overview_group.add(&info_row("Model", model, false));
+
+        // Status row with pill badge
+        let state_text = match details.state_reasons.as_deref() {
+            Some(r) if r != "none" => format!("{} ({r})", details.state.label()),
+            _ => details.state.label().to_string(),
+        };
+        let status_row = adw::ActionRow::builder()
+            .title("Status")
+            .subtitle(glib::markup_escape_text(&state_text))
+            .subtitle_lines(0)
+            .build();
+        let state_badge = gtk::Label::builder()
+            .label(details.state.label())
+            .valign(gtk::Align::Center)
+            .css_classes(match details.state {
+                PrinterState::Idle => ["badge-pill", "badge-idle"],
+                PrinterState::Processing => ["badge-pill", "badge-busy"],
+                PrinterState::Stopped => ["badge-pill", "badge-stopped"],
+                PrinterState::Unknown(_) => ["badge-pill", "badge-ipp"],
+            })
+            .build();
+        status_row.add_suffix(&state_badge);
+        overview_group.add(&status_row);
+
+        overview_group.add(&info_row("Active IPP URI", &details.active_uri, true));
+        overview_group.add(&info_row("Resolved IP Address", &details.resolved_ip, true));
+
+        if let Some(fw) = details.firmware.as_deref() {
+            overview_group.add(&info_row("Firmware", fw, true));
+        }
+        if let Some(loc) = details.location.as_deref().or(discovered.location.as_deref()) {
+            overview_group.add(&info_row("Location", loc, false));
+        }
+
+        if let Some(web_url) = details
+            .supply_info_uri
+            .as_deref()
+            .or(discovered.admin_url.as_deref())
+            .or(details.more_info_uri.as_deref())
+        {
+            let web_row = adw::ActionRow::builder()
+                .title("Printer Web Interface")
+                .subtitle(glib::markup_escape_text(web_url))
+                .subtitle_lines(0)
+                .activatable(true)
+                .build();
+            web_row.add_suffix(&gtk::Image::from_icon_name("adw-external-link-symbolic"));
+            let url_owned = web_url.to_string();
+            let win_clone = self.window.clone();
+            web_row.connect_activated(move |_| {
+                let launcher = gtk::UriLauncher::new(&url_owned);
+                launcher.launch(Some(&win_clone), gio::Cancellable::NONE, |_| {});
+            });
+            overview_group.add(&web_row);
+        }
+
+        prefs.add(&overview_group);
+
+        // 2. Ink & Toner Levels
+        if !details.markers.is_empty() {
+            let markers_group = adw::PreferencesGroup::builder()
+                .title("Ink &amp; Toner Levels")
+                .description("Estimated levels reported by the printer over IPP")
+                .build();
+
+            for marker in &details.markers {
+                let row = adw::ActionRow::builder()
+                    .title(glib::markup_escape_text(&marker.name))
+                    .build();
+
+                let swatch = create_color_swatch(marker.sanitized_hex_color());
+                row.add_prefix(&swatch);
+
+                let right_box = gtk::Box::builder()
+                    .orientation(gtk::Orientation::Horizontal)
+                    .spacing(10)
+                    .valign(gtk::Align::Center)
+                    .build();
+
+                if marker.level >= 0 {
+                    let level_bar = gtk::LevelBar::for_interval(0.0, 1.0);
+                    level_bar.set_value(marker.fraction());
+                    level_bar.set_width_request(110);
+                    level_bar.set_valign(gtk::Align::Center);
+                    if marker.is_low() {
+                        level_bar.add_css_class("low-ink-bar");
+                    }
+                    right_box.append(&level_bar);
+
+                    let pct_text = if marker.is_low() {
+                        format!("{}% (Low)", marker.level)
+                    } else {
+                        format!("{}%", marker.level)
+                    };
+                    let pct_label = gtk::Label::builder()
+                        .label(&pct_text)
+                        .width_chars(9)
+                        .xalign(1.0)
+                        .build();
+                    if marker.is_low() {
+                        pct_label.add_css_class("warning");
+                    } else {
+                        pct_label.add_css_class("dim-label");
+                    }
+                    right_box.append(&pct_label);
+                } else {
+                    let unknown_label = gtk::Label::builder()
+                        .label("Unknown")
+                        .css_classes(["dim-label"])
+                        .build();
+                    right_box.append(&unknown_label);
+                }
+
+                row.add_suffix(&right_box);
+                markers_group.add(&row);
+            }
+
+            prefs.add(&markers_group);
+        }
+
+        // 3. IPP Capabilities
+        let caps_group = adw::PreferencesGroup::builder()
+            .title("IPP Driverless Capabilities")
+            .description("Attributes exposed natively via Get-Printer-Attributes (no PPD)")
+            .build();
+
+        caps_group.add(&info_row(
+            "Direct Print Path",
+            &best_raster_capability(details),
+            false,
+        ));
+
+        if let Some(formats) = details.document_formats.as_deref() {
+            caps_group.add(&info_row("Document Formats", formats, true));
+        }
+        if let Some(pwg_res) = details.pwg_resolutions.as_deref() {
+            caps_group.add(&info_row("PWG Raster Resolutions", pwg_res, true));
+        }
+        if let Some(res) = details.printer_resolutions.as_deref() {
+            caps_group.add(&info_row("Engine Resolutions", res, true));
+        }
+        if let Some(urf) = details.urf_supported.as_deref() {
+            caps_group.add(&info_row("URF (Apple Raster) Flags", urf, true));
+        }
+        if let Some(colors) = details.color_modes.as_deref() {
+            let color_text = match details.color_mode_default.as_deref() {
+                Some(def) => format!("{colors} (default: {def})"),
+                None => colors.to_string(),
+            };
+            caps_group.add(&info_row("Color Modes", &color_text, false));
+        }
+        if let Some(sides) = details.sides_supported.as_deref() {
+            caps_group.add(&info_row("Two-Sided / Duplex", sides, false));
+        }
+        if let Some(qualities) = details.print_qualities.as_deref() {
+            caps_group.add(&info_row("Print Qualities", qualities, false));
+        }
+        if let Some(media) = details.media_types.as_deref() {
+            caps_group.add(&info_row("Media Types", media, false));
+        }
+
+        prefs.add(&caps_group);
+
+        self.detail_container.set_child(Some(&prefs));
+        self.detail_stack.set_visible_child_name("details");
+    }
+
+    fn show_manual_add_dialog(self: &Rc<Self>) {
+        let dialog = adw::Dialog::builder()
+            .title("Add Printer by IP or URI")
+            .content_width(420)
+            .build();
+
+        let header = adw::HeaderBar::new();
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&header);
+
+        let content = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(16)
+            .margin_top(16)
+            .margin_bottom(20)
+            .margin_start(20)
+            .margin_end(20)
+            .build();
+
+        let desc = gtk::Label::builder()
+            .label("Enter a printer IP address, hostname, or full ipp:// / ipps:// URI.")
+            .wrap(true)
+            .xalign(0.0)
+            .css_classes(["dim-label"])
+            .build();
+
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+
+        let entry = adw::EntryRow::builder()
+            .title("IP Address or URI")
+            .activates_default(true)
+            .build();
+        entry.set_text("192.168.15.161");
+        list.append(&entry);
+
+        let err_label = gtk::Label::builder()
+            .visible(false)
+            .wrap(true)
+            .xalign(0.0)
+            .css_classes(["error"])
+            .build();
+
+        let spinner = adw::Spinner::new();
+        spinner.set_visible(false);
+
+        let connect_btn = gtk::Button::builder()
+            .label("Connect & Inspect")
+            .css_classes(["suggested-action", "pill"])
+            .halign(gtk::Align::End)
+            .build();
+
+        let footer_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(12)
+            .halign(gtk::Align::End)
+            .build();
+        footer_box.append(&spinner);
+        footer_box.append(&connect_btn);
+
+        content.append(&desc);
+        content.append(&list);
+        content.append(&err_label);
+        content.append(&footer_box);
+
+        toolbar.set_content(Some(&content));
+        dialog.set_child(Some(&toolbar));
+
+        let this = Rc::clone(self);
+        let dialog_weak = dialog.downgrade();
+        let entry_clone = entry.clone();
+        let err_clone = err_label.clone();
+        let spinner_clone = spinner.clone();
+        let btn_clone = connect_btn.clone();
+
+        let trigger_connect = Rc::new(move || {
+            let raw_input = entry_clone.text().to_string();
+            let (uri, fallback, host) = match normalize_manual_uri(&raw_input) {
+                Ok(v) => v,
+                Err(e) => {
+                    err_clone.set_label(&e.message);
+                    err_clone.set_visible(true);
+                    return;
+                }
+            };
+
+            err_clone.set_visible(false);
+            btn_clone.set_sensitive(false);
+            entry_clone.set_sensitive(false);
+            spinner_clone.set_visible(true);
+
+            let (tx, rx) = mpsc::channel();
+            let uri_bg = uri.clone();
+            let fallback_bg = fallback.clone();
+            std::thread::spawn(move || {
+                let res = cups::probe_printer(&uri_bg, fallback_bg.as_deref(), 5000);
+                let _ = tx.send(res);
+            });
+
+            let this_inner = Rc::clone(&this);
+            let dialog_w = dialog_weak.clone();
+            let err_c = err_clone.clone();
+            let spin_c = spinner_clone.clone();
+            let btn_c = btn_clone.clone();
+            let entry_c = entry_clone.clone();
+            let host_c = host.clone();
+
+            glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
+                Ok(Ok(details)) => {
+                    let display_name = details
+                        .make_and_model
+                        .clone()
+                        .or_else(|| details.name.clone())
+                        .unwrap_or_else(|| host_c.clone());
+                    let is_ipps = details.active_uri.starts_with("ipps://");
+                    let discovered = DiscoveredPrinter {
+                        name: display_name,
+                        uri: details.active_uri.clone(),
+                        fallback_uri: fallback.clone(),
+                        host: host_c.clone(),
+                        port: 631,
+                        resource: "/ipp/print".to_string(),
+                        make_and_model: details.make_and_model.clone(),
+                        uuid: details.uuid.clone(),
+                        location: details.location.clone(),
+                        admin_url: details.supply_info_uri.clone(),
+                        pdl: details.document_formats.clone(),
+                        supports_color: details
+                            .color_modes
+                            .as_deref()
+                            .is_some_and(|c| c.contains("color")),
+                        supports_duplex: details
+                            .sides_supported
+                            .as_deref()
+                            .is_some_and(|s| s.contains("two-sided")),
+                        is_ipps,
+                        is_manual: true,
+                    };
+
+                    this_inner.add_or_select_manual_printer(discovered, details);
+                    if let Some(d) = dialog_w.upgrade() {
+                        d.close();
+                    }
+                    glib::ControlFlow::Break
+                }
+                Ok(Err(e)) => {
+                    spin_c.set_visible(false);
+                    btn_c.set_sensitive(true);
+                    entry_c.set_sensitive(true);
+                    err_c.set_label(&e.message);
+                    err_c.set_visible(true);
+                    glib::ControlFlow::Break
+                }
+                Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    spin_c.set_visible(false);
+                    btn_c.set_sensitive(true);
+                    entry_c.set_sensitive(true);
+                    glib::ControlFlow::Break
+                }
+            });
+        });
+
+        let trigger_btn = Rc::clone(&trigger_connect);
+        connect_btn.connect_clicked(move |_| {
+            trigger_btn();
+        });
+        entry.connect_entry_activated(move |_| {
+            trigger_connect();
+        });
+
+        dialog.present(Some(&self.window));
+    }
+
+    fn add_or_select_manual_printer(
+        self: &Rc<Self>,
+        discovered: DiscoveredPrinter,
+        details: PrinterDetails,
+    ) {
+        let existing_idx = {
+            let mut list = self.printers.borrow_mut();
+            let pos = list.iter().position(|e| {
+                e.discovered.uri == discovered.uri
+                    || (e.discovered.uuid.is_some() && e.discovered.uuid == discovered.uuid)
+            });
+            if let Some(i) = pos {
+                list[i].details = Some(details);
+                Some(i)
+            } else {
+                list.push(PrinterEntry {
+                    discovered,
+                    details: Some(details),
+                });
+                None
+            }
+        };
+
+        self.rebuild_sidebar();
+        let target_idx = existing_idx.unwrap_or_else(|| self.printers.borrow().len().saturating_sub(1));
+        if let Some(row) = self.printer_list.row_at_index(target_idx as i32) {
+            self.printer_list.select_row(Some(&row));
+        }
+    }
+}
+
+fn info_row(title: &str, value: &str, monospace: bool) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title(glib::markup_escape_text(title))
+        .subtitle(glib::markup_escape_text(value))
+        .title_lines(0)
+        .subtitle_lines(0)
+        .subtitle_selectable(true)
+        .build();
+    row.add_css_class("property");
+    if monospace {
+        row.add_css_class("property-mono");
+    }
+    row
+}
+
+fn create_color_swatch(hex_color: &str) -> gtk::DrawingArea {
+    let rgba = gdk::RGBA::parse(hex_color).unwrap_or_else(|_| gdk::RGBA::new(0.47, 0.46, 0.48, 1.0));
+    let area = gtk::DrawingArea::builder()
+        .content_width(14)
+        .content_height(14)
+        .valign(gtk::Align::Center)
+        .build();
+
+    area.set_draw_func(move |_, cr, width, height| {
+        let cx = width as f64 / 2.0;
+        let cy = height as f64 / 2.0;
+        let r = (width.min(height) as f64 / 2.0) - 1.0;
+
+        cr.arc(cx, cy, r, 0.0, std::f64::consts::TAU);
+        cr.set_source_rgba(
+            rgba.red() as f64,
+            rgba.green() as f64,
+            rgba.blue() as f64,
+            rgba.alpha() as f64,
+        );
+        let _ = cr.fill_preserve();
+
+        cr.set_line_width(1.0);
+        cr.set_source_rgba(0.5, 0.5, 0.5, 0.45);
+        let _ = cr.stroke();
+    });
+
+    area
+}
+
+pub fn show_about_dialog(parent: &adw::ApplicationWindow) {
+    let ver = cups::cups_version();
+    let about = adw::AboutDialog::builder()
+        .application_name("Imprint")
+        .application_icon(APP_ID)
+        .developer_name("Marco Sousa")
+        .version(env!("CARGO_PKG_VERSION"))
+        .website("https://github.com/marcomsousa/imprint")
+        .issue_url("https://github.com/marcomsousa/imprint/issues")
+        .license_type(gtk::License::Gpl30)
+        .comments(&format!(
+            "Direct IPP network printer discovery and printing powered by libcups {ver}."
+        ))
+        .build();
+    about.present(Some(parent));
+}
+
+pub fn install_css() {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(
+        "
+        .badge-pill {
+            font-size: 0.78em;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 999px;
+        }
+        .badge-ipps {
+            background-color: alpha(@accent_bg_color, 0.18);
+            color: @accent_color;
+        }
+        .badge-ipp {
+            background-color: alpha(@window_fg_color, 0.10);
+            color: @window_fg_color;
+        }
+        .badge-idle {
+            background-color: alpha(@success_color, 0.18);
+            color: @success_color;
+        }
+        .badge-busy {
+            background-color: alpha(@accent_bg_color, 0.18);
+            color: @accent_color;
+        }
+        .badge-stopped {
+            background-color: alpha(@error_color, 0.18);
+            color: @error_color;
+        }
+        .low-ink-bar trough block.filled {
+            background-color: @warning_color;
+        }
+        .property-mono label.subtitle {
+            font-family: monospace;
+            font-size: 0.92em;
+        }
+        ",
+    );
+
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+}

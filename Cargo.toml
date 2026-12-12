@@ -1,0 +1,14 @@
+[package]
+name = "imprint"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Direct IPP network printer discovery and printing powered by libcups 3.0"
+
+[dependencies]
+gtk4 = { version = "0.11", features = ["v4_16"] }
+libadwaita = { version = "0.9", features = ["v1_6"] }
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

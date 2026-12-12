@@ -224,6 +224,13 @@ fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
         .filter(|s| !s.starts_with('-'))
 }
 
+fn arg_value_raw<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+}
+
 fn run_cli_print_pdf(args: &[String], pos: usize) -> std::process::ExitCode {
     println!("Imprint CLI (libcups {})", cups::cups_version());
     let target = args.get(pos + 1).map(String::as_str).filter(|s| !s.starts_with('-'));
@@ -233,7 +240,7 @@ fn run_cli_print_pdf(args: &[String], pos: usize) -> std::process::ExitCode {
             "Usage: imprint --print-pdf <ip-or-uri> <file.pdf> [--pages <range>] [--copies <n>] \
              [--color <mode>] [--sides <mode>] [--media <keyword>] [--media-type <type>] \
              [--quality <draft|normal|high>] [--dpi <n>] [--orientation <auto|portrait|landscape>] \
-             [--scaling <fit|none|fill>] [--dry-run] [--save-preview-png <path>]"
+             [--scaling <fit|none|fill>] [--password <pw>] [--dry-run] [--save-preview-png <path>]"
         );
         return std::process::ExitCode::FAILURE;
     };
@@ -309,6 +316,13 @@ fn run_cli_print_pdf(args: &[String], pos: usize) -> std::process::ExitCode {
 
     let dry_run = args.iter().any(|a| a == "--dry-run") || test_page::is_env_dry_run();
     let save_png = arg_value(args, "--save-preview-png").map(std::path::Path::new);
+    let password = arg_value_raw(args, "--password")
+        .map(str::to_string)
+        .or_else(|| {
+            std::env::var("IMPRINT_PDF_PASSWORD")
+                .ok()
+                .filter(|s| !s.is_empty())
+        });
     let pdf_path = std::path::Path::new(file_arg);
 
     let label = details
@@ -325,6 +339,7 @@ fn run_cli_print_pdf(args: &[String], pos: usize) -> std::process::ExitCode {
         fallback.as_deref(),
         details.as_ref(),
         pdf_path,
+        password.as_deref(),
         &opts,
         dry_run,
         save_png,

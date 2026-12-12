@@ -50,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs make curl tar gzip
-          curl -fsSL -o /tmp/libcups-3.0.5.tar.gz \
+          curl -fsSL --retry 3 --retry-delay 5 -o /tmp/libcups-3.0.5.tar.gz \
             https://github.com/OpenPrinting/libcups/releases/download/v3.0.5/libcups-3.0.5-source.tar.gz
           echo "ac7518fcdf363f55b2b5962fc9acea9c978ee535b80952b5886804d6a23f9159  /tmp/libcups-3.0.5.tar.gz" | sha256sum -c -
           tar -xzf /tmp/libcups-3.0.5.tar.gz -C /tmp
@@ -128,7 +128,7 @@ jobs:
         run: |
           set -euo pipefail
           dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs make curl tar gzip
-          curl -fsSL -o /tmp/libcups-3.0.5.tar.gz \
+          curl -fsSL --retry 3 --retry-delay 5 -o /tmp/libcups-3.0.5.tar.gz \
             https://github.com/OpenPrinting/libcups/releases/download/v3.0.5/libcups-3.0.5-source.tar.gz
           echo "ac7518fcdf363f55b2b5962fc9acea9c978ee535b80952b5886804d6a23f9159  /tmp/libcups-3.0.5.tar.gz" | sha256sum -c -
           tar -xzf /tmp/libcups-3.0.5.tar.gz -C /tmp

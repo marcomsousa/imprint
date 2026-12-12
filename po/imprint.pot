@@ -358,7 +358,7 @@ msgstr ""
 msgid "Add Printer by IP or URI"
 msgstr ""
 
-msgid "Enter a printer IP address, hostname, or full ipp:// / ipps:// URI."
+msgid "Enter a printer IP address, hostname, or full ipp:// / ipps:// URI (e.g. 192.168.1.50 or ipps://printer.local:631/ipp/print)."
 msgstr ""
 
 msgid "IP Address or URI"
@@ -575,3 +575,21 @@ msgid "Sent \"{file}\" to {printer} (Job #{job} · {count} page · {format} {dpi
 msgid_plural "Sent \"{file}\" to {printer} (Job #{job} · {count} pages · {format} {dpi} dpi)"
 msgstr[0] ""
 msgstr[1] ""
+msgid "Unlock PDF"
+msgstr ""
+
+msgid "\"{file}\" is password-protected. Enter the password to preview and print it."
+msgstr ""
+
+msgid "Password"
+msgstr ""
+
+msgid "Unlock"
+msgstr ""
+
+msgid "Please enter the document password."
+msgstr ""
+
+msgid "Incorrect password. Please try again."
+msgstr ""
+

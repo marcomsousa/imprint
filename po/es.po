@@ -358,8 +358,8 @@ msgstr "Error en la impresión de prueba"
 msgid "Add Printer by IP or URI"
 msgstr "Añadir impresora por IP o URI"
 
-msgid "Enter a printer IP address, hostname, or full ipp:// / ipps:// URI."
-msgstr "Introduzca una dirección IP, nombre de equipo o URI completo ipp:// o ipps:// de la impresora."
+msgid "Enter a printer IP address, hostname, or full ipp:// / ipps:// URI (e.g. 192.168.1.50 or ipps://printer.local:631/ipp/print)."
+msgstr "Introduzca una dirección IP, nombre de equipo o URI completo ipp:// o ipps:// (p. ej., 192.168.1.50 o ipps://printer.local:631/ipp/print)."
 
 msgid "IP Address or URI"
 msgstr "Dirección IP o URI"
@@ -575,3 +575,21 @@ msgid "Sent \"{file}\" to {printer} (Job #{job} · {count} page · {format} {dpi
 msgid_plural "Sent \"{file}\" to {printer} (Job #{job} · {count} pages · {format} {dpi} dpi)"
 msgstr[0] "Se envió «{file}» a {printer} (trabajo #{job} · {count} página · {format} {dpi} ppp)"
 msgstr[1] "Se envió «{file}» a {printer} (trabajo #{job} · {count} páginas · {format} {dpi} ppp)"
+msgid "Unlock PDF"
+msgstr "Desbloquear PDF"
+
+msgid "\"{file}\" is password-protected. Enter the password to preview and print it."
+msgstr "«{file}» está protegido con contraseña. Introdúzcala para previsualizarlo e imprimirlo."
+
+msgid "Password"
+msgstr "Contraseña"
+
+msgid "Unlock"
+msgstr "Desbloquear"
+
+msgid "Please enter the document password."
+msgstr "Introduzca la contraseña del documento."
+
+msgid "Incorrect password. Please try again."
+msgstr "Contraseña incorrecta. Inténtelo de nuevo."
+

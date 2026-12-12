@@ -13,6 +13,7 @@ use crate::cups::{
     normalize_manual_uri,
 };
 use crate::print_dialog::{self, PrintablePrinter};
+use crate::storage;
 
 const APP_ID: &str = "io.github.marcomsousa.Imprint";
 
@@ -69,6 +70,7 @@ impl ImprintWindow {
 
         let menu = gio::Menu::new();
         menu.append(Some("Open PDF…"), Some("app.open-pdf"));
+        menu.append(Some("Keyboard Shortcuts"), Some("app.shortcuts"));
         menu.append(Some("About Imprint"), Some("app.about"));
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
@@ -244,6 +246,15 @@ impl ImprintWindow {
         toast_overlay.set_child(Some(&split_view));
         window.set_content(Some(&toast_overlay));
 
+        let saved_manual: Vec<PrinterEntry> = storage::load_manual_printers()
+            .into_iter()
+            .map(|d| PrinterEntry {
+                discovered: d,
+                details: None,
+            })
+            .collect();
+        let has_saved = !saved_manual.is_empty();
+
         let state = Rc::new(Self {
             window,
             toast_overlay,
@@ -260,7 +271,7 @@ impl ImprintWindow {
             print_pdf_button,
             test_print_button,
             test_print_content,
-            printers: Rc::new(RefCell::new(Vec::new())),
+            printers: Rc::new(RefCell::new(saved_manual)),
             selected_index: Rc::new(RefCell::new(None)),
             pending_pdf: Rc::new(RefCell::new(None)),
             discovering: Rc::new(RefCell::new(false)),
@@ -269,8 +280,38 @@ impl ImprintWindow {
 
         state.wire_signals(&add_button, &empty_retry_btn, &empty_add_btn, &error_retry_btn);
         state.wire_drop_target();
+        if has_saved {
+            state.rebuild_sidebar(Some(0));
+        }
         state.start_discovery();
         state
+    }
+
+    pub fn open_manual_add_dialog(self: &Rc<Self>) {
+        self.show_manual_add_dialog();
+    }
+
+    pub fn trigger_test_print(self: &Rc<Self>) {
+        if *self.printing.borrow() {
+            return;
+        }
+        let Some(idx) = *self.selected_index.borrow() else {
+            return;
+        };
+        self.confirm_test_print(idx);
+    }
+
+    fn persist_manual_printers(&self) {
+        let manual: Vec<DiscoveredPrinter> = self
+            .printers
+            .borrow()
+            .iter()
+            .filter(|entry| entry.discovered.is_manual)
+            .map(|entry| entry.discovered.clone())
+            .collect();
+        if let Err(err) = storage::save_manual_printers(&manual) {
+            eprintln!("Warning: could not save manual printers: {err}");
+        }
     }
 
     fn wire_signals(
@@ -430,12 +471,17 @@ impl ImprintWindow {
                 if self.printers.borrow().is_empty() {
                     self.sidebar_stack.set_visible_child_name("empty");
                     self.remove_button.set_visible(false);
+                    self.print_pdf_button.set_visible(false);
+                    self.test_print_button.set_visible(false);
+                    self.error_page.set_title("Network Discovery Error");
+                    self.error_page.set_description(Some(&err.message));
+                    self.detail_stack.set_visible_child_name("error");
+                } else {
+                    let toast =
+                        adw::Toast::new("Network discovery unavailable — showing saved printers.");
+                    toast.set_timeout(4);
+                    self.toast_overlay.add_toast(toast);
                 }
-                self.print_pdf_button.set_visible(false);
-                self.test_print_button.set_visible(false);
-                self.error_page.set_title("Network Discovery Error");
-                self.error_page.set_description(Some(&err.message));
-                self.detail_stack.set_visible_child_name("error");
             }
         }
     }
@@ -1259,6 +1305,7 @@ impl ImprintWindow {
         };
 
         let target_idx = existing_idx.unwrap_or_else(|| self.printers.borrow().len().saturating_sub(1));
+        self.persist_manual_printers();
         self.rebuild_sidebar(Some(target_idx));
     }
 
@@ -1282,6 +1329,7 @@ impl ImprintWindow {
             return;
         };
 
+        self.persist_manual_printers();
         let prev_selected = *self.selected_index.borrow();
         let new_len = self.printers.borrow().len();
         let next_sel = next_selection_after_removal(prev_selected, removed_idx, new_len);
@@ -1301,6 +1349,7 @@ impl ImprintWindow {
             };
             let restored_idx =
                 restore_manual_entry(&mut this.printers.borrow_mut(), orig_idx, entry);
+            this.persist_manual_printers();
             this.rebuild_sidebar(Some(restored_idx));
         });
 
@@ -1390,6 +1439,46 @@ fn create_color_swatch(hex_color: &str) -> gtk::DrawingArea {
     });
 
     area
+}
+
+pub fn show_shortcuts_dialog(parent: &adw::ApplicationWindow) {
+    let dialog = adw::ShortcutsDialog::new();
+
+    let general = adw::ShortcutsSection::new(Some("General"));
+    general.add(adw::ShortcutsItem::from_action(
+        "Scan network for printers",
+        "app.refresh",
+    ));
+    general.add(adw::ShortcutsItem::from_action(
+        "Open & print PDF",
+        "app.open-pdf",
+    ));
+    general.add(adw::ShortcutsItem::from_action(
+        "Add printer by IP or URI",
+        "app.add-printer",
+    ));
+    general.add(adw::ShortcutsItem::from_action(
+        "Print test page",
+        "app.test-print",
+    ));
+    general.add(adw::ShortcutsItem::from_action(
+        "Keyboard shortcuts",
+        "app.shortcuts",
+    ));
+    general.add(adw::ShortcutsItem::from_action("Quit", "app.quit"));
+    dialog.add(general);
+
+    let preview = adw::ShortcutsSection::new(Some("Print Preview"));
+    preview.add(adw::ShortcutsItem::new("Previous page", "Page_Up Left"));
+    preview.add(adw::ShortcutsItem::new("Next page", "Page_Down Right"));
+    preview.add(adw::ShortcutsItem::new("Zoom in", "<Control>plus <Control>equal"));
+    preview.add(adw::ShortcutsItem::new("Zoom out", "<Control>minus"));
+    preview.add(adw::ShortcutsItem::new("Fit page to window", "<Control>0"));
+    preview.add(adw::ShortcutsItem::new("Print document", "<Control>Return"));
+    preview.add(adw::ShortcutsItem::new("Close preview", "Escape"));
+    dialog.add(preview);
+
+    dialog.present(Some(parent));
 }
 
 pub fn show_about_dialog(parent: &adw::ApplicationWindow) {

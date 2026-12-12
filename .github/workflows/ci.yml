@@ -93,6 +93,84 @@ jobs:
           avahi-daemon -c
           ./tests/mock_ipp_test.sh ./target/release/imprint
 
+  test-and-mock-ipp-aarch64:
+    name: Build, Unit Tests, Clippy & Mock IPP (aarch64)
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: fedora:latest
+    env:
+      PKG_CONFIG_PATH: /opt/libcups-3.0.5/lib/pkgconfig
+      LD_LIBRARY_PATH: /opt/libcups-3.0.5/lib
+      PATH: /opt/libcups-3.0.5/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    steps:
+      - name: Install system build dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+            gcc pkgconf-pkg-config rust cargo clippy \
+            'pkgconfig(gtk4)' 'pkgconfig(libadwaita-1)' \
+            'pkgconfig(poppler-glib)' \
+            'pkgconfig(avahi-client)' 'pkgconfig(gnutls)' \
+            'pkgconfig(dbus-1)' 'pkgconfig(zlib)' \
+            avahi dbus-daemon git-core python3
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Cache libcups 3.0.5 (aarch64)
+        id: cache-libcups-arm
+        uses: actions/cache@v6
+        with:
+          path: /opt/libcups-3.0.5
+          key: libcups-3.0.5-fedora-aarch64-v1
+
+      - name: Build and install libcups 3.0.5 (aarch64)
+        if: steps.cache-libcups-arm.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs make curl tar gzip
+          curl -fsSL -o /tmp/libcups-3.0.5.tar.gz \
+            https://github.com/OpenPrinting/libcups/releases/download/v3.0.5/libcups-3.0.5-source.tar.gz
+          echo "ac7518fcdf363f55b2b5962fc9acea9c978ee535b80952b5886804d6a23f9159  /tmp/libcups-3.0.5.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/libcups-3.0.5.tar.gz -C /tmp
+          cd /tmp/libcups-3.0.5
+          ./configure \
+            --prefix=/opt/libcups-3.0.5 \
+            --with-dnssd=avahi \
+            --with-tls=gnutls \
+            --with-pdfrip=none
+          make -j"$(nproc)"
+          make install
+          rm -rf /tmp/libcups-3.0.5 /tmp/libcups-3.0.5.tar.gz
+
+      - name: Cache Cargo registry and build artifacts (aarch64)
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: aarch64-fedora-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            aarch64-fedora-cargo-
+
+      - name: Run Clippy (aarch64)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Rust unit tests (aarch64)
+        run: cargo test --verbose
+
+      - name: Build release binary (aarch64)
+        run: cargo build --release --verbose
+
+      - name: Run mock IPP integration tests (aarch64)
+        run: |
+          mkdir -p /run/dbus
+          dbus-uuidgen --ensure
+          dbus-daemon --system --fork
+          avahi-daemon --daemonize --no-rlimits --no-drop-root --no-chroot
+          avahi-daemon -c
+          ./tests/mock_ipp_test.sh ./target/release/imprint
+
   verify-metadata-and-sources:
     name: Verify Version, Changelog & Cargo Sources
     runs-on: ubuntu-latest
@@ -135,5 +213,23 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends appstream desktop-file-utils
-          appstreamcli validate --pedantic --explain data/io.github.marcomsousa.Imprint.metainfo.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          prefix = "https://raw.githubusercontent.com/marcomsousa/imprint/main/"
+          meta = ET.parse("data/io.github.marcomsousa.Imprint.metainfo.xml").getroot()
+          imgs = [el.text.strip() for el in meta.findall(".//screenshots/screenshot/image") if el.text]
+          assert imgs, "Expected at least one screenshot image in MetaInfo"
+          for url in imgs:
+              if url.startswith(prefix):
+                  rel = url[len(prefix):]
+                  assert Path(rel).is_file(), f"Referenced screenshot file missing in repo: {rel}"
+          print(f"Verified {len(imgs)} screenshot reference(s) on disk")
+          PY
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            appstreamcli validate --no-net --pedantic --explain data/io.github.marcomsousa.Imprint.metainfo.xml
+          else
+            appstreamcli validate --pedantic --explain data/io.github.marcomsousa.Imprint.metainfo.xml
+          fi
           desktop-file-validate data/io.github.marcomsousa.Imprint.desktop

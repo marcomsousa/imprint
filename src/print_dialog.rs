@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk4::{self as gtk, glib};
+use gtk4::{self as gtk, gdk, glib};
 use libadwaita as adw;
 
 use crate::cups::{
@@ -394,50 +394,94 @@ fn wire_dialog_controls(state: &Rc<PrintDialogState>) {
 
     let st = Rc::clone(state);
     state.prev_btn.connect_clicked(move |_| {
-        let pos = st.preview_pos.get();
-        if pos > 0 {
-            st.preview_pos.set(pos - 1);
-            update_nav_and_summary(&st);
-            schedule_preview_render(&st);
-        }
+        go_prev_page(&st);
     });
 
     let st = Rc::clone(state);
     state.next_btn.connect_clicked(move |_| {
-        let len = st.selected_pages.borrow().len();
-        let pos = st.preview_pos.get();
-        if pos + 1 < len {
-            st.preview_pos.set(pos + 1);
-            update_nav_and_summary(&st);
-            schedule_preview_render(&st);
-        }
+        go_next_page(&st);
     });
 
     let st = Rc::clone(state);
     state.zoom_fit_btn.connect_clicked(move |_| {
-        st.zoom.set(ZoomState::Fit);
-        apply_zoom(&st);
+        zoom_reset(&st);
     });
 
     let st = Rc::clone(state);
     state.zoom_in_btn.connect_clicked(move |_| {
-        let next = match st.zoom.get() {
-            ZoomState::Fit => 1.25,
-            ZoomState::Scale(z) => (z + 0.25).min(2.5),
-        };
-        st.zoom.set(ZoomState::Scale(next));
-        apply_zoom(&st);
+        zoom_in(&st);
     });
 
     let st = Rc::clone(state);
     state.zoom_out_btn.connect_clicked(move |_| {
-        let next = match st.zoom.get() {
-            ZoomState::Fit => 0.75,
-            ZoomState::Scale(z) => (z - 0.25).max(0.5),
-        };
-        st.zoom.set(ZoomState::Scale(next));
-        apply_zoom(&st);
+        zoom_out(&st);
     });
+
+    let key_ctrl = gtk::EventControllerKey::new();
+    let st = Rc::clone(state);
+    key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+        let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+        if key == gdk::Key::Escape {
+            if !st.printing.get() {
+                st.dialog.close();
+            }
+            return glib::Propagation::Stop;
+        }
+        if ctrl && matches!(key, gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add) {
+            zoom_in(&st);
+            return glib::Propagation::Stop;
+        }
+        if ctrl && matches!(key, gdk::Key::minus | gdk::Key::KP_Subtract) {
+            zoom_out(&st);
+            return glib::Propagation::Stop;
+        }
+        if ctrl && matches!(key, gdk::Key::_0 | gdk::Key::KP_0) {
+            zoom_reset(&st);
+            return glib::Propagation::Stop;
+        }
+        if ctrl && matches!(key, gdk::Key::Return | gdk::Key::KP_Enter) {
+            if st.print_btn.is_sensitive() {
+                start_pdf_print(&st);
+            }
+            return glib::Propagation::Stop;
+        }
+
+        let in_text_entry = st
+            .dialog
+            .root()
+            .and_then(|root| root.focus())
+            .is_some_and(|w| w.is::<gtk::Editable>() || w.is::<gtk::Text>());
+
+        if matches!(key, gdk::Key::Page_Up) || (!in_text_entry && key == gdk::Key::Left) {
+            go_prev_page(&st);
+            return glib::Propagation::Stop;
+        }
+        if matches!(key, gdk::Key::Page_Down) || (!in_text_entry && key == gdk::Key::Right) {
+            go_next_page(&st);
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    state.dialog.add_controller(key_ctrl);
+
+    let scroll_ctrl = gtk::EventControllerScroll::builder()
+        .flags(gtk::EventControllerScrollFlags::VERTICAL)
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    let st = Rc::clone(state);
+    scroll_ctrl.connect_scroll(move |ctrl, _dx, dy| {
+        let mods = ctrl.current_event_state();
+        if mods.contains(gdk::ModifierType::CONTROL_MASK) {
+            if dy < 0.0 {
+                zoom_in(&st);
+            } else if dy > 0.0 {
+                zoom_out(&st);
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    state.preview_viewport.add_controller(scroll_ctrl);
 
     let drag = gtk::GestureDrag::builder().button(1).build();
     let st = Rc::clone(state);
@@ -1198,6 +1242,56 @@ fn effective_max_copies(details: &PrinterDetails) -> i32 {
     }
 }
 
+fn go_prev_page(state: &Rc<PrintDialogState>) {
+    let pos = state.preview_pos.get();
+    if pos > 0 {
+        state.preview_pos.set(pos - 1);
+        update_nav_and_summary(state);
+        schedule_preview_render(state);
+    }
+}
+
+fn go_next_page(state: &Rc<PrintDialogState>) {
+    let len = state.selected_pages.borrow().len();
+    let pos = state.preview_pos.get();
+    if pos + 1 < len {
+        state.preview_pos.set(pos + 1);
+        update_nav_and_summary(state);
+        schedule_preview_render(state);
+    }
+}
+
+fn zoom_reset(state: &Rc<PrintDialogState>) {
+    state.zoom.set(ZoomState::Fit);
+    apply_zoom(state);
+}
+
+fn zoom_in(state: &Rc<PrintDialogState>) {
+    state.zoom.set(next_zoom_in(state.zoom.get()));
+    apply_zoom(state);
+}
+
+fn zoom_out(state: &Rc<PrintDialogState>) {
+    state.zoom.set(next_zoom_out(state.zoom.get()));
+    apply_zoom(state);
+}
+
+fn next_zoom_in(current: ZoomState) -> ZoomState {
+    let next = match current {
+        ZoomState::Fit => 1.25,
+        ZoomState::Scale(z) => (z + 0.25).min(2.5),
+    };
+    ZoomState::Scale(next)
+}
+
+fn next_zoom_out(current: ZoomState) -> ZoomState {
+    let next = match current {
+        ZoomState::Fit => 0.75,
+        ZoomState::Scale(z) => (z - 0.25).max(0.5),
+    };
+    ZoomState::Scale(next)
+}
+
 fn clamp_pan_offset(
     start: f64,
     drag_offset: f64,
@@ -1280,5 +1374,13 @@ mod tests {
         assert_eq!(clamp_pan_offset(200.0, -250.0, 0.0, 800.0, 500.0), 300.0);
         // Non-scrollable viewport always clamps at lower bound
         assert_eq!(clamp_pan_offset(0.0, -50.0, 0.0, 400.0, 500.0), 0.0);
+    }
+
+    #[test]
+    fn test_zoom_stepping() {
+        assert!(matches!(next_zoom_in(ZoomState::Fit), ZoomState::Scale(z) if (z - 1.25).abs() < 1e-6));
+        assert!(matches!(next_zoom_in(ZoomState::Scale(2.5)), ZoomState::Scale(z) if (z - 2.5).abs() < 1e-6));
+        assert!(matches!(next_zoom_out(ZoomState::Fit), ZoomState::Scale(z) if (z - 0.75).abs() < 1e-6));
+        assert!(matches!(next_zoom_out(ZoomState::Scale(0.5)), ZoomState::Scale(z) if (z - 0.5).abs() < 1e-6));
     }
 }

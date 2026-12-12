@@ -7,7 +7,7 @@ description = "Direct IPP network printer discovery and printing powered by libc
 
 [dependencies]
 gtk4 = { version = "0.11", features = ["v4_16"] }
-libadwaita = { version = "0.9", features = ["v1_6"] }
+libadwaita = { version = "0.9", features = ["v1_8"] }
 
 [build-dependencies]
 cc = "1"

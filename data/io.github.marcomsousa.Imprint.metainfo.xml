@@ -9,16 +9,56 @@
 
   <description>
     <p>
-      Imprint is a modern GTK4 and Libadwaita application built on libcups 3.0
-      for direct, driverless IPP and IPPS printing over the local network without
-      legacy PPD drivers.
+      Imprint is a modern GTK4 and Libadwaita desktop application built on libcups 3.0
+      for direct, driverless IPP and IPPS network printing without legacy PPD drivers
+      or depending on a host CUPS daemon.
     </p>
-    <p>
-      Inspect live printer status, ink and toner levels, supported raster
-      formats, resolutions, color modes, duplex options, and media types
-      advertised directly by each printer.
-    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Automatic DNS-SD discovery of IPP and IPPS printers over mDNS, plus manual IP/URI entry saved across restarts</li>
+      <li>Live printer status inspection, color-coded ink and toner levels, firmware details, and direct web interface links</li>
+      <li>Direct PDF printing with an interactive live Print Preview canvas (page navigation, zoom, drag-to-pan, monochrome preview, and keyboard shortcuts)</li>
+      <li>Dynamic IPP job options including copies, custom page ranges, color mode, duplex printing, paper size, media type, print quality, DPI resolution, orientation, and scaling</li>
+      <li>Vector diagnostic Test Print page to verify printer alignment, color reproduction, and ink health</li>
+    </ul>
   </description>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+
+  <categories>
+    <category>Utility</category>
+    <category>Printing</category>
+    <category>HardwareSettings</category>
+  </categories>
+
+  <keywords>
+    <keyword>printer</keyword>
+    <keyword>ipp</keyword>
+    <keyword>ipps</keyword>
+    <keyword>cups</keyword>
+    <keyword>pdf</keyword>
+    <keyword>print</keyword>
+    <keyword>driverless</keyword>
+  </keywords>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Main window showing live printer status, ink levels, and IPP capabilities</caption>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/main/data/screenshots/main-window.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Interactive PDF Print Preview with dynamic IPP printer options</caption>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/main/data/screenshots/print-preview.png</image>
+    </screenshot>
+  </screenshots>
 
   <developer id="io.github.marcomsousa">
     <name>Marco Sousa</name>

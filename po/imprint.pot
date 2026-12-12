@@ -1,0 +1,595 @@
+# Translation template for Imprint.
+# Copyright (C) 2026 Marco Sousa
+# This file is distributed under the same license as the Imprint package.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: imprint 0.3.0\n"
+"Report-Msgid-Bugs-To: https://github.com/marcomsousa/imprint/issues\n"
+"POT-Creation-Date: 2026-12-13 00:00+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+msgid "unknown dpi"
+msgstr ""
+
+msgid "Could Not Open PDF"
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Previous page"
+msgstr ""
+
+msgid "Next page"
+msgstr ""
+
+msgid "Page {pos} of {total}"
+msgstr ""
+
+msgid "Zoom out"
+msgstr ""
+
+msgid "Fit"
+msgstr ""
+
+msgid "Reset zoom (Fit to page)"
+msgstr ""
+
+msgid "Zoom in"
+msgstr ""
+
+msgid "Printer"
+msgstr ""
+
+msgid "Destination"
+msgstr ""
+
+msgid "Job"
+msgstr ""
+
+msgid "Copies"
+msgstr ""
+
+msgid "Pages"
+msgstr ""
+
+msgid "All Pages"
+msgstr ""
+
+msgid "Custom Range"
+msgstr ""
+
+msgid "Page Range (e.g. 1-3, 5)"
+msgstr ""
+
+msgid "Printer Options"
+msgstr ""
+
+msgid "Live options advertised by the printer over IPP"
+msgstr ""
+
+msgid "Color Mode"
+msgstr ""
+
+msgid "Two-Sided"
+msgstr ""
+
+msgid "{media} (Loaded)"
+msgstr ""
+
+msgid "Paper Size"
+msgstr ""
+
+msgid "Media Type"
+msgstr ""
+
+msgid "Print Quality"
+msgstr ""
+
+msgid "{dpi} dpi"
+msgstr ""
+
+msgid "Resolution"
+msgstr ""
+
+msgid "Layout"
+msgstr ""
+
+msgid "Orientation"
+msgstr ""
+
+msgid "Scaling"
+msgstr ""
+
+msgid "No pages"
+msgstr ""
+
+msgid "Page {pos} of {total} (PDF p. {pdf_page})"
+msgstr ""
+
+msgid "Direct PDF"
+msgstr ""
+
+msgid "{path} · {dpi} dpi · {media} · {color}"
+msgstr ""
+
+msgid "Printing…"
+msgstr ""
+
+msgid "Preparing print job…"
+msgstr ""
+
+msgid "Rendering page {step} of {total}…"
+msgstr ""
+
+msgid "PDF Print Failed"
+msgstr ""
+
+msgid "OK"
+msgstr ""
+
+msgid "Scan network for printers"
+msgstr ""
+
+msgid "Add printer by IP address or URI"
+msgstr ""
+
+msgid "Open PDF…"
+msgstr ""
+
+msgid "Keyboard Shortcuts"
+msgstr ""
+
+msgid "About Imprint"
+msgstr ""
+
+msgid "Main Menu"
+msgstr ""
+
+msgid "Scanning Network"
+msgstr ""
+
+msgid "Looking for IPP and IPPS printers via DNS-SD…"
+msgstr ""
+
+msgid "Scan Again"
+msgstr ""
+
+msgid "Add by IP/URI"
+msgstr ""
+
+msgid "No Printers Found"
+msgstr ""
+
+msgid "Ensure your printer is powered on and connected to the same local network, or add it manually by IP."
+msgstr ""
+
+msgid "Printers"
+msgstr ""
+
+msgid "Print PDF…"
+msgstr ""
+
+msgid "Open a PDF file with Print Preview and printer options"
+msgstr ""
+
+msgid "Test Print"
+msgstr ""
+
+msgid "Print a driverless IPP test page"
+msgstr ""
+
+msgid "Refresh printer IPP attributes"
+msgstr ""
+
+msgid "Remove manually added printer"
+msgstr ""
+
+msgid "Select a Printer"
+msgstr ""
+
+msgid "Choose a discovered printer on the left to inspect its live IPP status, ink levels, and driverless capabilities."
+msgstr ""
+
+msgid "Querying Printer"
+msgstr ""
+
+msgid "Fetching live IPP attributes over the network…"
+msgstr ""
+
+msgid "Retry"
+msgstr ""
+
+msgid "Connection Failed"
+msgstr ""
+
+msgid "Could not query IPP attributes from this printer."
+msgstr ""
+
+msgid "Printer Details"
+msgstr ""
+
+msgid "Network Discovery Error"
+msgstr ""
+
+msgid "Network discovery unavailable — showing saved printers."
+msgstr ""
+
+msgid "Remove printer"
+msgstr ""
+
+msgid "Could Not Reach Printer"
+msgstr ""
+
+msgid "Failed querying {uri}:\n{error}"
+msgstr ""
+
+msgid "Overview & Connection"
+msgstr ""
+
+msgid "Model"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Active IPP URI"
+msgstr ""
+
+msgid "Resolved IP Address"
+msgstr ""
+
+msgid "Connection Source"
+msgstr ""
+
+msgid "Added manually"
+msgstr ""
+
+msgid "Firmware"
+msgstr ""
+
+msgid "Location"
+msgstr ""
+
+msgid "Printer Web Interface"
+msgstr ""
+
+msgid "Ink & Toner Levels"
+msgstr ""
+
+msgid "Estimated levels reported by the printer over IPP"
+msgstr ""
+
+msgid "{level}% (Low)"
+msgstr ""
+
+msgid "Unknown"
+msgstr ""
+
+msgid "IPP Driverless Capabilities"
+msgstr ""
+
+msgid "Attributes exposed natively via Get-Printer-Attributes (no PPD)"
+msgstr ""
+
+msgid "Direct Print Path"
+msgstr ""
+
+msgid "Document Formats"
+msgstr ""
+
+msgid "PWG Raster Resolutions"
+msgstr ""
+
+msgid "Engine Resolutions"
+msgstr ""
+
+msgid "URF (Apple Raster) Flags"
+msgstr ""
+
+msgid "{modes} (default: {default})"
+msgstr ""
+
+msgid "Color Modes"
+msgstr ""
+
+msgid "Two-Sided / Duplex"
+msgstr ""
+
+msgid "Print Qualities"
+msgstr ""
+
+msgid "Media Types"
+msgstr ""
+
+msgid "Printer does not advertise application/pdf, image/pwg-raster, or image/urf"
+msgstr ""
+
+msgid "Printer does not advertise image/pwg-raster or image/urf"
+msgstr ""
+
+msgid "PDF Documents"
+msgstr ""
+
+msgid "Print PDF Document"
+msgstr ""
+
+msgid "Preview & Print"
+msgstr ""
+
+msgid "Waiting for printer capabilities before opening PDF…"
+msgstr ""
+
+msgid "Discover or add a PDF-capable IPP printer first."
+msgstr ""
+
+msgid "Drop a .pdf file to preview and print."
+msgstr ""
+
+msgid "Print Test Page?"
+msgstr ""
+
+msgid "Send a single-page driverless IPP diagnostic sheet to {printer} ({uri})?"
+msgstr ""
+
+msgid "Print Test Page"
+msgstr ""
+
+msgid "Sending test page to {printer}…"
+msgstr ""
+
+msgid "Test page dry-run OK ({format} {dpi} dpi · no job sent)"
+msgstr ""
+
+msgid "Test page sent (Job #{job} · {format} {dpi} dpi)"
+msgstr ""
+
+msgid "Test Print Failed"
+msgstr ""
+
+msgid "Add Printer by IP or URI"
+msgstr ""
+
+msgid "Enter a printer IP address, hostname, or full ipp:// / ipps:// URI (e.g. 192.168.1.50 or ipps://printer.local:631/ipp/print)."
+msgstr ""
+
+msgid "IP Address or URI"
+msgstr ""
+
+msgid "Connect & Inspect"
+msgstr ""
+
+msgid "Wait for the current print job to finish before removing this printer."
+msgstr ""
+
+msgid "Removed {printer}"
+msgstr ""
+
+msgid "Undo"
+msgstr ""
+
+msgid "General"
+msgstr ""
+
+msgid "Open & print PDF"
+msgstr ""
+
+msgid "Add printer by IP or URI"
+msgstr ""
+
+msgid "Print test page"
+msgstr ""
+
+msgid "Keyboard shortcuts"
+msgstr ""
+
+msgid "Quit"
+msgstr ""
+
+msgid "Print Preview"
+msgstr ""
+
+msgid "Fit page to window"
+msgstr ""
+
+msgid "Print document"
+msgstr ""
+
+msgid "Close preview"
+msgstr ""
+
+msgid "Direct IPP network printer discovery and printing powered by libcups {version}."
+msgstr ""
+
+msgid "Idle"
+msgstr ""
+
+msgid "Printing"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Auto"
+msgstr ""
+
+msgid "Portrait"
+msgstr ""
+
+msgid "Landscape"
+msgstr ""
+
+msgid "Fit to Page"
+msgstr ""
+
+msgid "Actual Size (100%)"
+msgstr ""
+
+msgid "Fill Page"
+msgstr ""
+
+msgid "Auto Monochrome"
+msgstr ""
+
+msgid "Color"
+msgstr ""
+
+msgid "Monochrome"
+msgstr ""
+
+msgid "Process Monochrome"
+msgstr ""
+
+msgid "One-Sided"
+msgstr ""
+
+msgid "Two-Sided (Long Edge)"
+msgstr ""
+
+msgid "Two-Sided (Short Edge)"
+msgstr ""
+
+msgid "Draft"
+msgstr ""
+
+msgid "Normal"
+msgstr ""
+
+msgid "High"
+msgstr ""
+
+msgid "Plain Paper"
+msgstr ""
+
+msgid "Coated Paper"
+msgstr ""
+
+msgid "Heavyweight Paper"
+msgstr ""
+
+msgid "Photo Paper"
+msgstr ""
+
+msgid "Glossy Photo Paper"
+msgstr ""
+
+msgid "High Gloss Photo Paper"
+msgstr ""
+
+msgid "Matte Photo Paper"
+msgstr ""
+
+msgid "Satin Photo Paper"
+msgstr ""
+
+msgid "Semi-Gloss Photo Paper"
+msgstr ""
+
+msgid "Envelope"
+msgstr ""
+
+msgid "Cardstock"
+msgstr ""
+
+msgid "Labels"
+msgstr ""
+
+msgid "Transparency"
+msgstr ""
+
+msgid "A4"
+msgstr ""
+
+msgid "A5"
+msgstr ""
+
+msgid "A3"
+msgstr ""
+
+msgid "A6"
+msgstr ""
+
+msgid "US Letter"
+msgstr ""
+
+msgid "US Legal"
+msgstr ""
+
+msgid "US Ledger"
+msgstr ""
+
+msgid "Executive"
+msgstr ""
+
+msgid "JIS B5"
+msgstr ""
+
+msgid "ISO B5"
+msgstr ""
+
+msgid "Envelope C5"
+msgstr ""
+
+msgid "Envelope DL"
+msgstr ""
+
+msgid "Envelope #10"
+msgstr ""
+
+msgid "Photo L"
+msgstr ""
+
+msgid "4×6 Photo"
+msgstr ""
+
+msgid "5×7 Photo"
+msgstr ""
+
+msgid "Government Letter"
+msgstr ""
+
+msgid "{count} page"
+msgid_plural "{count} pages"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Print ({count} page)"
+msgid_plural "Print ({count} pages)"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Dry-run OK for \"{file}\" ({count} page · {format} · no job sent)"
+msgid_plural "Dry-run OK for \"{file}\" ({count} pages · {format} · no job sent)"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Sent \"{file}\" to {printer} (Job #{job} · {count} page · {format} {dpi} dpi)"
+msgid_plural "Sent \"{file}\" to {printer} (Job #{job} · {count} pages · {format} {dpi} dpi)"
+msgstr[0] ""
+msgstr[1] ""
+msgid "Unlock PDF"
+msgstr ""
+
+msgid "\"{file}\" is password-protected. Enter the password to preview and print it."
+msgstr ""
+
+msgid "Password"
+msgstr ""
+
+msgid "Unlock"
+msgstr ""
+
+msgid "Please enter the document password."
+msgstr ""
+
+msgid "Incorrect password. Please try again."
+msgstr ""
+

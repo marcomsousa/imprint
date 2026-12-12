@@ -1,0 +1,595 @@
+# Portuguese translations for Imprint.
+# Copyright (C) 2026 Marco Sousa
+# This file is distributed under the same license as the Imprint package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: imprint 0.3.0\n"
+"Report-Msgid-Bugs-To: https://github.com/marcomsousa/imprint/issues\n"
+"POT-Creation-Date: 2026-12-13 00:00+0000\n"
+"PO-Revision-Date: 2026-12-13 00:00+0000\n"
+"Last-Translator: Marco Sousa <marcomsousa@gmail.com>\n"
+"Language-Team: Portuguese\n"
+"Language: pt\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "unknown dpi"
+msgstr "dpi desconhecidos"
+
+msgid "Could Not Open PDF"
+msgstr "Não foi possível abrir o PDF"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Previous page"
+msgstr "Página anterior"
+
+msgid "Next page"
+msgstr "Página seguinte"
+
+msgid "Page {pos} of {total}"
+msgstr "Página {pos} de {total}"
+
+msgid "Zoom out"
+msgstr "Diminuir zoom"
+
+msgid "Fit"
+msgstr "Ajustar"
+
+msgid "Reset zoom (Fit to page)"
+msgstr "Repor zoom (ajustar à página)"
+
+msgid "Zoom in"
+msgstr "Aumentar zoom"
+
+msgid "Printer"
+msgstr "Impressora"
+
+msgid "Destination"
+msgstr "Destino"
+
+msgid "Job"
+msgstr "Trabalho"
+
+msgid "Copies"
+msgstr "Cópias"
+
+msgid "Pages"
+msgstr "Páginas"
+
+msgid "All Pages"
+msgstr "Todas as páginas"
+
+msgid "Custom Range"
+msgstr "Intervalo personalizado"
+
+msgid "Page Range (e.g. 1-3, 5)"
+msgstr "Intervalo de páginas (ex.: 1-3, 5)"
+
+msgid "Printer Options"
+msgstr "Opções da impressora"
+
+msgid "Live options advertised by the printer over IPP"
+msgstr "Opções em tempo real anunciadas pela impressora via IPP"
+
+msgid "Color Mode"
+msgstr "Modo de cor"
+
+msgid "Two-Sided"
+msgstr "Frente e verso"
+
+msgid "{media} (Loaded)"
+msgstr "{media} (carregado)"
+
+msgid "Paper Size"
+msgstr "Tamanho do papel"
+
+msgid "Media Type"
+msgstr "Tipo de papel"
+
+msgid "Print Quality"
+msgstr "Qualidade de impressão"
+
+msgid "{dpi} dpi"
+msgstr "{dpi} dpi"
+
+msgid "Resolution"
+msgstr "Resolução"
+
+msgid "Layout"
+msgstr "Disposição"
+
+msgid "Orientation"
+msgstr "Orientação"
+
+msgid "Scaling"
+msgstr "Escala"
+
+msgid "No pages"
+msgstr "Sem páginas"
+
+msgid "Page {pos} of {total} (PDF p. {pdf_page})"
+msgstr "Página {pos} de {total} (PDF p. {pdf_page})"
+
+msgid "Direct PDF"
+msgstr "PDF direto"
+
+msgid "{path} · {dpi} dpi · {media} · {color}"
+msgstr "{path} · {dpi} dpi · {media} · {color}"
+
+msgid "Printing…"
+msgstr "A imprimir…"
+
+msgid "Preparing print job…"
+msgstr "A preparar trabalho de impressão…"
+
+msgid "Rendering page {step} of {total}…"
+msgstr "A processar página {step} de {total}…"
+
+msgid "PDF Print Failed"
+msgstr "Falha ao imprimir o PDF"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Scan network for printers"
+msgstr "Procurar impressoras na rede"
+
+msgid "Add printer by IP address or URI"
+msgstr "Adicionar impressora por endereço IP ou URI"
+
+msgid "Open PDF…"
+msgstr "Abrir PDF…"
+
+msgid "Keyboard Shortcuts"
+msgstr "Atalhos de teclado"
+
+msgid "About Imprint"
+msgstr "Acerca do Imprint"
+
+msgid "Main Menu"
+msgstr "Menu principal"
+
+msgid "Scanning Network"
+msgstr "A procurar na rede"
+
+msgid "Looking for IPP and IPPS printers via DNS-SD…"
+msgstr "A procurar impressoras IPP e IPPS via DNS-SD…"
+
+msgid "Scan Again"
+msgstr "Procurar novamente"
+
+msgid "Add by IP/URI"
+msgstr "Adicionar por IP/URI"
+
+msgid "No Printers Found"
+msgstr "Nenhuma impressora encontrada"
+
+msgid "Ensure your printer is powered on and connected to the same local network, or add it manually by IP."
+msgstr "Certifique-se de que a impressora está ligada e ligada à mesma rede local, ou adicione-a manualmente por IP."
+
+msgid "Printers"
+msgstr "Impressoras"
+
+msgid "Print PDF…"
+msgstr "Imprimir PDF…"
+
+msgid "Open a PDF file with Print Preview and printer options"
+msgstr "Abrir um ficheiro PDF com pré-visualização e opções da impressora"
+
+msgid "Test Print"
+msgstr "Impr. de teste"
+
+msgid "Print a driverless IPP test page"
+msgstr "Imprimir uma página de teste IPP sem driver"
+
+msgid "Refresh printer IPP attributes"
+msgstr "Atualizar atributos IPP da impressora"
+
+msgid "Remove manually added printer"
+msgstr "Remover impressora adicionada manualmente"
+
+msgid "Select a Printer"
+msgstr "Selecione uma impressora"
+
+msgid "Choose a discovered printer on the left to inspect its live IPP status, ink levels, and driverless capabilities."
+msgstr "Escolha uma impressora detetada à esquerda para inspecionar o estado IPP em direto, níveis de tinta e capacidades sem driver."
+
+msgid "Querying Printer"
+msgstr "A consultar impressora"
+
+msgid "Fetching live IPP attributes over the network…"
+msgstr "A obter atributos IPP em direto através da rede…"
+
+msgid "Retry"
+msgstr "Tentar novamente"
+
+msgid "Connection Failed"
+msgstr "Falha na ligação"
+
+msgid "Could not query IPP attributes from this printer."
+msgstr "Não foi possível consultar os atributos IPP desta impressora."
+
+msgid "Printer Details"
+msgstr "Detalhes da impressora"
+
+msgid "Network Discovery Error"
+msgstr "Erro na deteção de rede"
+
+msgid "Network discovery unavailable — showing saved printers."
+msgstr "Deteção de rede indisponível — a mostrar impressoras guardadas."
+
+msgid "Remove printer"
+msgstr "Remover impressora"
+
+msgid "Could Not Reach Printer"
+msgstr "Não foi possível contactar a impressora"
+
+msgid "Failed querying {uri}:\n{error}"
+msgstr "Falha ao consultar {uri}:\n{error}"
+
+msgid "Overview & Connection"
+msgstr "Resumo e ligação"
+
+msgid "Model"
+msgstr "Modelo"
+
+msgid "Status"
+msgstr "Estado"
+
+msgid "Active IPP URI"
+msgstr "URI IPP ativo"
+
+msgid "Resolved IP Address"
+msgstr "Endereço IP resolvido"
+
+msgid "Connection Source"
+msgstr "Origem da ligação"
+
+msgid "Added manually"
+msgstr "Adicionada manualmente"
+
+msgid "Firmware"
+msgstr "Firmware"
+
+msgid "Location"
+msgstr "Localização"
+
+msgid "Printer Web Interface"
+msgstr "Interface web da impressora"
+
+msgid "Ink & Toner Levels"
+msgstr "Níveis de tinta e toner"
+
+msgid "Estimated levels reported by the printer over IPP"
+msgstr "Níveis estimados comunicados pela impressora via IPP"
+
+msgid "{level}% (Low)"
+msgstr "{level}% (baixo)"
+
+msgid "Unknown"
+msgstr "Desconhecido"
+
+msgid "IPP Driverless Capabilities"
+msgstr "Capacidades IPP sem driver"
+
+msgid "Attributes exposed natively via Get-Printer-Attributes (no PPD)"
+msgstr "Atributos expostos nativamente via Get-Printer-Attributes (sem PPD)"
+
+msgid "Direct Print Path"
+msgstr "Via de impressão direta"
+
+msgid "Document Formats"
+msgstr "Formatos de documento"
+
+msgid "PWG Raster Resolutions"
+msgstr "Resoluções PWG Raster"
+
+msgid "Engine Resolutions"
+msgstr "Resoluções do motor"
+
+msgid "URF (Apple Raster) Flags"
+msgstr "Indicadores URF (Apple Raster)"
+
+msgid "{modes} (default: {default})"
+msgstr "{modes} (predefinição: {default})"
+
+msgid "Color Modes"
+msgstr "Modos de cor"
+
+msgid "Two-Sided / Duplex"
+msgstr "Frente e verso / duplex"
+
+msgid "Print Qualities"
+msgstr "Qualidades de impressão"
+
+msgid "Media Types"
+msgstr "Tipos de papel"
+
+msgid "Printer does not advertise application/pdf, image/pwg-raster, or image/urf"
+msgstr "A impressora não anuncia application/pdf, image/pwg-raster nem image/urf"
+
+msgid "Printer does not advertise image/pwg-raster or image/urf"
+msgstr "A impressora não anuncia image/pwg-raster nem image/urf"
+
+msgid "PDF Documents"
+msgstr "Documentos PDF"
+
+msgid "Print PDF Document"
+msgstr "Imprimir documento PDF"
+
+msgid "Preview & Print"
+msgstr "Pré-visualizar e imprimir"
+
+msgid "Waiting for printer capabilities before opening PDF…"
+msgstr "A aguardar capacidades da impressora antes de abrir o PDF…"
+
+msgid "Discover or add a PDF-capable IPP printer first."
+msgstr "Detete ou adicione primeiro uma impressora IPP compatível com PDF."
+
+msgid "Drop a .pdf file to preview and print."
+msgstr "Largue um ficheiro .pdf para pré-visualizar e imprimir."
+
+msgid "Print Test Page?"
+msgstr "Imprimir página de teste?"
+
+msgid "Send a single-page driverless IPP diagnostic sheet to {printer} ({uri})?"
+msgstr "Enviar uma folha de diagnóstico IPP sem driver de uma página para {printer} ({uri})?"
+
+msgid "Print Test Page"
+msgstr "Imprimir teste"
+
+msgid "Sending test page to {printer}…"
+msgstr "A enviar página de teste para {printer}…"
+
+msgid "Test page dry-run OK ({format} {dpi} dpi · no job sent)"
+msgstr "Simulação de teste concluída ({format} {dpi} dpi · sem envio)"
+
+msgid "Test page sent (Job #{job} · {format} {dpi} dpi)"
+msgstr "Página de teste enviada (trabalho #{job} · {format} {dpi} dpi)"
+
+msgid "Test Print Failed"
+msgstr "Falha na impressão de teste"
+
+msgid "Add Printer by IP or URI"
+msgstr "Adicionar impressora por IP ou URI"
+
+msgid "Enter a printer IP address, hostname, or full ipp:// / ipps:// URI (e.g. 192.168.1.50 or ipps://printer.local:631/ipp/print)."
+msgstr "Introduza um endereço IP, nome de anfitrião ou URI completo ipp:// / ipps:// (ex.: 192.168.1.50 ou ipps://printer.local:631/ipp/print)."
+
+msgid "IP Address or URI"
+msgstr "Endereço IP ou URI"
+
+msgid "Connect & Inspect"
+msgstr "Ligar e inspecionar"
+
+msgid "Wait for the current print job to finish before removing this printer."
+msgstr "Aguarde a conclusão do trabalho de impressão atual antes de remover esta impressora."
+
+msgid "Removed {printer}"
+msgstr "Removida {printer}"
+
+msgid "Undo"
+msgstr "Anular"
+
+msgid "General"
+msgstr "Geral"
+
+msgid "Open & print PDF"
+msgstr "Abrir e imprimir PDF"
+
+msgid "Add printer by IP or URI"
+msgstr "Adicionar impressora por IP ou URI"
+
+msgid "Print test page"
+msgstr "Imprimir página de teste"
+
+msgid "Keyboard shortcuts"
+msgstr "Atalhos de teclado"
+
+msgid "Quit"
+msgstr "Sair"
+
+msgid "Print Preview"
+msgstr "Pré-visualização de impressão"
+
+msgid "Fit page to window"
+msgstr "Ajustar página à janela"
+
+msgid "Print document"
+msgstr "Imprimir documento"
+
+msgid "Close preview"
+msgstr "Fechar pré-visualização"
+
+msgid "Direct IPP network printer discovery and printing powered by libcups {version}."
+msgstr "Deteção e impressão direta IPP em rede com libcups {version}."
+
+msgid "Idle"
+msgstr "Inativa"
+
+msgid "Printing"
+msgstr "A imprimir"
+
+msgid "Stopped"
+msgstr "Parada"
+
+msgid "Auto"
+msgstr "Automático"
+
+msgid "Portrait"
+msgstr "Vertical"
+
+msgid "Landscape"
+msgstr "Horizontal"
+
+msgid "Fit to Page"
+msgstr "Ajustar à página"
+
+msgid "Actual Size (100%)"
+msgstr "Tamanho real (100%)"
+
+msgid "Fill Page"
+msgstr "Preencher página"
+
+msgid "Auto Monochrome"
+msgstr "Monocromático automático"
+
+msgid "Color"
+msgstr "Cor"
+
+msgid "Monochrome"
+msgstr "Monocromático"
+
+msgid "Process Monochrome"
+msgstr "Monocromático composto"
+
+msgid "One-Sided"
+msgstr "Uma face"
+
+msgid "Two-Sided (Long Edge)"
+msgstr "Frente e verso (bordo longo)"
+
+msgid "Two-Sided (Short Edge)"
+msgstr "Frente e verso (bordo curto)"
+
+msgid "Draft"
+msgstr "Rascunho"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "High"
+msgstr "Alta"
+
+msgid "Plain Paper"
+msgstr "Papel normal"
+
+msgid "Coated Paper"
+msgstr "Papel revestido"
+
+msgid "Heavyweight Paper"
+msgstr "Papel espesso"
+
+msgid "Photo Paper"
+msgstr "Papel fotográfico"
+
+msgid "Glossy Photo Paper"
+msgstr "Papel fotográfico brilhante"
+
+msgid "High Gloss Photo Paper"
+msgstr "Papel fotográfico alto brilho"
+
+msgid "Matte Photo Paper"
+msgstr "Papel fotográfico mate"
+
+msgid "Satin Photo Paper"
+msgstr "Papel fotográfico acetinado"
+
+msgid "Semi-Gloss Photo Paper"
+msgstr "Papel fotográfico semibrilhante"
+
+msgid "Envelope"
+msgstr "Envelope"
+
+msgid "Cardstock"
+msgstr "Cartolina"
+
+msgid "Labels"
+msgstr "Etiquetas"
+
+msgid "Transparency"
+msgstr "Transparência"
+
+msgid "A4"
+msgstr "A4"
+
+msgid "A5"
+msgstr "A5"
+
+msgid "A3"
+msgstr "A3"
+
+msgid "A6"
+msgstr "A6"
+
+msgid "US Letter"
+msgstr "Carta EUA"
+
+msgid "US Legal"
+msgstr "Legal EUA"
+
+msgid "US Ledger"
+msgstr "Ledger EUA"
+
+msgid "Executive"
+msgstr "Executivo"
+
+msgid "JIS B5"
+msgstr "JIS B5"
+
+msgid "ISO B5"
+msgstr "ISO B5"
+
+msgid "Envelope C5"
+msgstr "Envelope C5"
+
+msgid "Envelope DL"
+msgstr "Envelope DL"
+
+msgid "Envelope #10"
+msgstr "Envelope #10"
+
+msgid "Photo L"
+msgstr "Foto L"
+
+msgid "4×6 Photo"
+msgstr "Foto 4×6"
+
+msgid "5×7 Photo"
+msgstr "Foto 5×7"
+
+msgid "Government Letter"
+msgstr "Carta governamental"
+
+msgid "{count} page"
+msgid_plural "{count} pages"
+msgstr[0] "{count} página"
+msgstr[1] "{count} páginas"
+
+msgid "Print ({count} page)"
+msgid_plural "Print ({count} pages)"
+msgstr[0] "Imprimir ({count} página)"
+msgstr[1] "Imprimir ({count} páginas)"
+
+msgid "Dry-run OK for \"{file}\" ({count} page · {format} · no job sent)"
+msgid_plural "Dry-run OK for \"{file}\" ({count} pages · {format} · no job sent)"
+msgstr[0] "Simulação concluída para «{file}» ({count} página · {format} · sem envio)"
+msgstr[1] "Simulação concluída para «{file}» ({count} páginas · {format} · sem envio)"
+
+msgid "Sent \"{file}\" to {printer} (Job #{job} · {count} page · {format} {dpi} dpi)"
+msgid_plural "Sent \"{file}\" to {printer} (Job #{job} · {count} pages · {format} {dpi} dpi)"
+msgstr[0] "Enviado «{file}» para {printer} (trabalho #{job} · {count} página · {format} {dpi} dpi)"
+msgstr[1] "Enviado «{file}» para {printer} (trabalho #{job} · {count} páginas · {format} {dpi} dpi)"
+msgid "Unlock PDF"
+msgstr "Desbloquear PDF"
+
+msgid "\"{file}\" is password-protected. Enter the password to preview and print it."
+msgstr "«{file}» está protegido por palavra-passe. Introduza-a para pré-visualizar e imprimir."
+
+msgid "Password"
+msgstr "Palavra-passe"
+
+msgid "Unlock"
+msgstr "Desbloquear"
+
+msgid "Please enter the document password."
+msgstr "Introduza a palavra-passe do documento."
+
+msgid "Incorrect password. Please try again."
+msgstr "Palavra-passe incorreta. Tente novamente."
+

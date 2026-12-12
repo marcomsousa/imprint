@@ -93,6 +93,11 @@ modules:
       - install -Dm644 data/io.github.marcomsousa.Imprint.metainfo.xml /app/share/metainfo/io.github.marcomsousa.Imprint.metainfo.xml
       - install -Dm644 data/icons/hicolor/scalable/apps/io.github.marcomsousa.Imprint.svg /app/share/icons/hicolor/scalable/apps/io.github.marcomsousa.Imprint.svg
       - install -Dm644 data/icons/hicolor/symbolic/apps/io.github.marcomsousa.Imprint-symbolic.svg /app/share/icons/hicolor/symbolic/apps/io.github.marcomsousa.Imprint-symbolic.svg
+      - |
+        for lang in $(grep -v '^[[:space:]]*#' po/LINGUAS | xargs); do
+          install -d "/app/share/locale/${lang}/LC_MESSAGES"
+          msgfmt --check --strict "po/${lang}.po" -o "/app/share/locale/${lang}/LC_MESSAGES/imprint.mo"
+        done
     sources:
       - type: dir
         path: .

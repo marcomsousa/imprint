@@ -8,7 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+### Added
 - **Password-protected PDF support:** Detect encrypted PDFs via Poppler-GLib (`POPPLER_ERROR_ENCRYPTED`), prompt with an `AdwPasswordEntryRow` unlock dialog (with inline wrong-password retry) before opening Print Preview, support `--password` / `IMPRINT_PDF_PASSWORD` in CLI `--print-pdf`, and add encrypted PDF unit and mock IPP integration tests.
+- **Persistent manual printers:** Manually added IP/URI printers are persisted atomically via `glib::KeyFile` in `$XDG_CONFIG_HOME/imprint/printers.conf` under `[manual]` / `[manual:<id>]` sections (`src/storage.rs`) with schema versioning, `0o700`/`0o600` private permissions, `fsync` + `.bak` automatic recovery, forward-compatible preservation of unknown sections/keys, and offline fallback if DNS-SD discovery is unavailable.
+- **Keyboard shortcuts & shortcuts dialog:** Added `AdwShortcutsDialog` (`Ctrl+?`), app accelerators (`Ctrl+R`/`F5` refresh, `Ctrl+O`/`Ctrl+P` Open PDF, `Ctrl+N` Add printer, `Ctrl+T` Test print, `Ctrl+Q` Quit), and Print Preview navigation/zoom shortcuts (`PageUp`/`PageDown`/`Left`/`Right`, `Ctrl++`/`-`/`0`, `Ctrl+Scroll`, `Ctrl+Enter`, `Escape`).
+- **Flathub metadata & `aarch64` CI validation:** Added AppStream screenshots, hardware/display requirements, refined `.desktop` categories, and native `aarch64` CI build, Clippy, unit test, and mock IPP verification (`ubuntu-24.04-arm`).
+- **Internationalization (GNU gettext):** Added full UI translation support (`src/i18n.rs`, `po/LINGUAS`, `po/imprint.pot`, compiled `.mo` catalogs in `build.rs` and Flatpak) with complete translations for **Spanish (`es`)**, **Portuguese (`pt`)**, **French (`fr`)**, and **German (`de`)** alongside the English source locale, verified by catalog completeness, placeholder-parity, pluralization, and live `dgettext`/`dngettext` unit tests.
 
 ### Fixed
 - Removed the hardcoded local IP address pre-filled in the **Add Printer by IP or URI** dialog and replaced CLI examples in `README.md` with a generic example address.

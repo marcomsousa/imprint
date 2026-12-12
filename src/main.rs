@@ -1,6 +1,8 @@
 mod cups;
+mod i18n;
 mod pdf;
 mod print_dialog;
+mod storage;
 mod test_page;
 mod window;
 
@@ -414,6 +416,38 @@ fn ensure_window(
     app.add_action(&open_pdf_action);
     app.set_accels_for_action("app.open-pdf", &["<Primary>o", "<Primary>p"]);
 
+    let win_for_add = Rc::clone(&imprint_win);
+    let add_printer_action = gio::SimpleAction::new("add-printer", None);
+    add_printer_action.connect_activate(move |_, _| {
+        win_for_add.open_manual_add_dialog();
+    });
+    app.add_action(&add_printer_action);
+    app.set_accels_for_action("app.add-printer", &["<Primary>n"]);
+
+    let win_for_test = Rc::clone(&imprint_win);
+    let test_print_action = gio::SimpleAction::new("test-print", None);
+    test_print_action.connect_activate(move |_, _| {
+        win_for_test.trigger_test_print();
+    });
+    app.add_action(&test_print_action);
+    app.set_accels_for_action("app.test-print", &["<Primary>t"]);
+
+    let win_for_shortcuts = imprint_win.window.clone();
+    let shortcuts_action = gio::SimpleAction::new("shortcuts", None);
+    shortcuts_action.connect_activate(move |_, _| {
+        window::show_shortcuts_dialog(&win_for_shortcuts);
+    });
+    app.add_action(&shortcuts_action);
+    app.set_accels_for_action("app.shortcuts", &["<Primary>question"]);
+
+    let app_for_quit = app.clone();
+    let quit_action = gio::SimpleAction::new("quit", None);
+    quit_action.connect_activate(move |_, _| {
+        app_for_quit.quit();
+    });
+    app.add_action(&quit_action);
+    app.set_accels_for_action("app.quit", &["<Primary>q"]);
+
     *slot.borrow_mut() = Some(Rc::clone(&imprint_win));
     imprint_win.window.present();
     imprint_win
@@ -460,6 +494,8 @@ fn main() -> glib::ExitCode {
             glib::ExitCode::FAILURE
         };
     }
+
+    i18n::init();
 
     let app = adw::Application::builder()
         .application_id(APP_ID)

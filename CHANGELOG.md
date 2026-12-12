@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Interactive Print Preview & dynamic IPP Printer Options dialog (`src/print_dialog.rs`):** Live paginated preview canvas with page navigation, zoom/fit controls, monochrome visual preview, and printer-driven controls for copies, custom page ranges, color mode, two-sided printing, paper size, media type, print quality, DPI resolution, orientation (`auto`, `portrait`, `landscape`), and scaling (`fit`, `actual size`, `fill`).
 - **Portal file selection, Drag & Drop, and desktop integration:** Added **Print PDF…** (`Ctrl+O` / `Ctrl+P`, `GtkFileDialog` via `xdg-desktop-portal`), `.pdf` drag-and-drop onto the window, `HANDLES_OPEN` + `MimeType=application/pdf;` desktop integration, and CLI `--print-pdf <ip-or-uri> <file.pdf>` (with `--dry-run` and `--save-preview-png`).
 - **Expanded mock IPP & unit test coverage:** Added multi-page PWG Raster / Apple Raster streaming and PDF page-range unit tests plus 4 PDF checks (`[7/10]`–`[10/10]`) in `tests/mock_ipp_test.sh`.
+- **Remove manually added printers:** Added inline sidebar and detail-headerbar remove actions for manually added printers with smart selection preservation, **Connection Source** overview metadata, and a 5-second **Undo** toast.
 
 ### Changed
 - Generalized `README.md` upstream library branding to `libcups 3.0` and documented `main` branch PR/CI protection rules in `AGENTS.md`.

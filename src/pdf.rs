@@ -1,6 +1,35 @@
 use std::ffi::{CStr, CString};
+use std::fmt;
 use std::os::raw::{c_char, c_double, c_int, c_uint};
 use std::path::Path;
+
+const IMPRINT_PDF_ERR_ENCRYPTED: c_int = -2;
+
+#[derive(Debug, Clone)]
+pub enum PdfOpenError {
+    PasswordRequired(String),
+    Other(CupsError),
+}
+
+impl fmt::Display for PdfOpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PasswordRequired(msg) => write!(f, "{msg}"),
+            Self::Other(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for PdfOpenError {}
+
+impl From<PdfOpenError> for CupsError {
+    fn from(value: PdfOpenError) -> Self {
+        match value {
+            PdfOpenError::PasswordRequired(msg) => CupsError { message: msg },
+            PdfOpenError::Other(err) => err,
+        }
+    }
+}
 
 use crate::cups::{
     self, CupsError, PageOrientation, PageScaling, PrintJobOptions, PrintJobResult,
@@ -67,37 +96,66 @@ pub struct PdfDocument {
 unsafe impl Send for PdfDocument {}
 
 impl PdfDocument {
-    pub fn open(path: &Path) -> Result<Self, CupsError> {
-        let path_str = path.to_str().ok_or_else(|| CupsError {
-            message: "PDF file path contains invalid UTF-8".to_string(),
+    pub fn open(path: &Path) -> Result<Self, PdfOpenError> {
+        Self::open_with_password(path, None)
+    }
+
+    pub fn open_with_password(
+        path: &Path,
+        password: Option<&str>,
+    ) -> Result<Self, PdfOpenError> {
+        let path_str = path.to_str().ok_or_else(|| {
+            PdfOpenError::Other(CupsError {
+                message: "PDF file path contains invalid UTF-8".to_string(),
+            })
         })?;
-        let c_path = CString::new(path_str).map_err(|_| CupsError {
-            message: "PDF file path contains invalid NUL byte".to_string(),
+        let c_path = CString::new(path_str).map_err(|_| {
+            PdfOpenError::Other(CupsError {
+                message: "PDF file path contains invalid NUL byte".to_string(),
+            })
         })?;
+        let c_password = match password {
+            Some(pw) if !pw.is_empty() => Some(CString::new(pw).map_err(|_| {
+                PdfOpenError::Other(CupsError {
+                    message: "PDF password contains invalid NUL byte".to_string(),
+                })
+            })?),
+            _ => None,
+        };
 
         let mut ptr: *mut ImprintPdfDoc = std::ptr::null_mut();
         let mut err_buf = vec![0u8; 512];
         let rc = unsafe {
             imprint_pdf_open(
                 c_path.as_ptr(),
-                std::ptr::null(),
+                c_password.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
                 &mut ptr,
                 err_buf.as_mut_ptr() as *mut c_char,
                 err_buf.len(),
             )
         };
+        if rc == IMPRINT_PDF_ERR_ENCRYPTED {
+            if !ptr.is_null() {
+                unsafe { imprint_pdf_close(ptr) };
+            }
+            let err = c_err_message(&err_buf, "Document is encrypted");
+            return Err(PdfOpenError::PasswordRequired(err.message));
+        }
         if rc != 0 || ptr.is_null() {
             if !ptr.is_null() {
                 unsafe { imprint_pdf_close(ptr) };
             }
-            return Err(c_err_message(&err_buf, "Failed to open PDF document"));
+            return Err(PdfOpenError::Other(c_err_message(
+                &err_buf,
+                "Failed to open PDF document",
+            )));
         }
 
         let doc = Self { ptr };
         if doc.page_count() == 0 {
-            return Err(CupsError {
+            return Err(PdfOpenError::Other(CupsError {
                 message: "PDF document has no printable pages".to_string(),
-            });
+            }));
         }
         Ok(doc)
     }
@@ -320,6 +378,7 @@ pub fn print_pdf<F>(
     fallback_uri: Option<&str>,
     details: Option<&PrinterDetails>,
     pdf_path: &Path,
+    password: Option<&str>,
     opts: &PrintJobOptions,
     dry_run: bool,
     save_preview_png: Option<&Path>,
@@ -329,7 +388,7 @@ where
     F: Fn(usize, usize),
 {
     let effective_dry_run = dry_run || test_page::is_env_dry_run();
-    let doc = PdfDocument::open(pdf_path)?;
+    let doc = PdfDocument::open_with_password(pdf_path, password)?;
     let selected_pages = parse_page_range(&opts.page_range, doc.page_count())?;
     let pages_per_copy = selected_pages.len();
 
@@ -441,6 +500,14 @@ where
             })
         }
         Err(raster_err) => {
+            if password.is_some() {
+                return Err(CupsError {
+                    message: format!(
+                        "Password-protected PDFs require raster printing (image/pwg-raster or image/urf); raster setup failed: {}",
+                        raster_err.message
+                    ),
+                });
+            }
             let can_direct_pdf = details.is_some_and(PrinterDetails::supports_pdf_direct);
             if !can_direct_pdf {
                 return Err(raster_err);
@@ -669,6 +736,222 @@ mod tests {
         let encoded_urf = urf_stream.finish().unwrap();
         assert!(encoded_urf.starts_with(b"UNIRAST\0"));
         assert_eq!(&encoded_urf[8..12], &[0, 0, 0, 2]);
+
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    fn md5(data: &[u8]) -> [u8; 16] {
+        const S: [u32; 64] = [
+            7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20,
+            5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+            6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+        ];
+        const K: [u32; 64] = [
+            0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613,
+            0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193,
+            0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d,
+            0x02441453, 0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+            0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122,
+            0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa,
+            0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244,
+            0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+            0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb,
+            0xeb86d391,
+        ];
+
+        let mut msg = data.to_vec();
+        let bit_len = (data.len() as u64).wrapping_mul(8);
+        msg.push(0x80);
+        while (msg.len() % 64) != 56 {
+            msg.push(0);
+        }
+        msg.extend_from_slice(&bit_len.to_le_bytes());
+
+        let (mut a0, mut b0, mut c0, mut d0): (u32, u32, u32, u32) =
+            (0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476);
+        for chunk in msg.as_chunks::<64>().0 {
+            let mut m = [0u32; 16];
+            for (idx, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+                m[idx] = u32::from_le_bytes(*word);
+            }
+            let (mut a, mut b, mut c, mut d): (u32, u32, u32, u32) = (a0, b0, c0, d0);
+            for i in 0..64 {
+                let (f, g) = match i {
+                    0..=15 => ((b & c) | ((!b) & d), i),
+                    16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
+                    32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
+                    _ => (c ^ (b | (!d)), (7 * i) % 16),
+                };
+                let temp = d;
+                d = c;
+                c = b;
+                b = b.wrapping_add(
+                    a.wrapping_add(f)
+                        .wrapping_add(K[i])
+                        .wrapping_add(m[g])
+                        .rotate_left(S[i]),
+                );
+                a = temp;
+            }
+            a0 = a0.wrapping_add(a);
+            b0 = b0.wrapping_add(b);
+            c0 = c0.wrapping_add(c);
+            d0 = d0.wrapping_add(d);
+        }
+
+        let mut out = [0u8; 16];
+        out[0..4].copy_from_slice(&a0.to_le_bytes());
+        out[4..8].copy_from_slice(&b0.to_le_bytes());
+        out[8..12].copy_from_slice(&c0.to_le_bytes());
+        out[12..16].copy_from_slice(&d0.to_le_bytes());
+        out
+    }
+
+    fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut s: [u8; 256] = std::array::from_fn(|i| i as u8);
+        let mut j: u8 = 0;
+        for i in 0..256 {
+            j = j.wrapping_add(s[i]).wrapping_add(key[i % key.len()]);
+            s.swap(i, j as usize);
+        }
+        let (mut i, mut j) = (0u8, 0u8);
+        data.iter()
+            .map(|&b| {
+                i = i.wrapping_add(1);
+                j = j.wrapping_add(s[i as usize]);
+                s.swap(i as usize, j as usize);
+                b ^ s[s[i as usize].wrapping_add(s[j as usize]) as usize]
+            })
+            .collect()
+    }
+
+    fn pad_pdf_password(pw: &[u8]) -> [u8; 32] {
+        const PADDING: [u8; 32] = [
+            0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA,
+            0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE,
+            0x64, 0x53, 0x69, 0x7A,
+        ];
+        let mut padded = [0u8; 32];
+        let take = pw.len().min(32);
+        padded[..take].copy_from_slice(&pw[..take]);
+        padded[take..].copy_from_slice(&PADDING[..32 - take]);
+        padded
+    }
+
+    fn hex_encode(bytes: &[u8]) -> String {
+        use std::fmt::Write as _;
+        let mut s = String::with_capacity(bytes.len() * 2);
+        for b in bytes {
+            let _ = write!(s, "{b:02x}");
+        }
+        s
+    }
+
+    fn create_encrypted_pdf(path: &Path, user_pw: &str, owner_pw: &str) {
+        const PADDING: [u8; 32] = [
+            0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA,
+            0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE,
+            0x64, 0x53, 0x69, 0x7A,
+        ];
+        let p_val: i32 = -4;
+        let id0: [u8; 16] = [
+            0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87, 0x98, 0xa9, 0xba, 0xcb, 0xdc, 0xed,
+            0xfe, 0x0f,
+        ];
+
+        // Algorithm 3 (R=2, 40-bit): O = RC4(md5(padded_owner)[0..5], padded_user)
+        let o_key = &md5(&pad_pdf_password(owner_pw.as_bytes()))[0..5];
+        let o_val = rc4(o_key, &pad_pdf_password(user_pw.as_bytes()));
+
+        // Algorithm 2 (R=2, 40-bit): file_key = md5(padded_user || O || P_le4 || ID0)[0..5]
+        let mut key_in = Vec::with_capacity(84);
+        key_in.extend_from_slice(&pad_pdf_password(user_pw.as_bytes()));
+        key_in.extend_from_slice(&o_val);
+        key_in.extend_from_slice(&p_val.to_le_bytes());
+        key_in.extend_from_slice(&id0);
+        let file_key = md5(&key_in)[0..5].to_vec();
+
+        // Algorithm 4 (R=2): U = RC4(file_key, PADDING)
+        let u_val = rc4(&file_key, &PADDING);
+
+        // Encrypt stream of object 5 (generation 0) using Algorithm 1
+        let plain_stream = b"0.15 0.45 0.85 rg 40 660 200 120 re f 0.05 0.05 0.05 rg BT /F1 24 Tf 50 600 Td (Encrypted OK) Tj ET\n";
+        let mut obj_key_in = file_key.clone();
+        obj_key_in.extend_from_slice(&[5, 0, 0, 0, 0]); // obj 5 LE3, gen 0 LE2
+        let obj_key = &md5(&obj_key_in)[0..10];
+        let enc_stream = rc4(obj_key, plain_stream);
+
+        let mut obj5 = format!("5 0 obj\n<< /Length {} >>\nstream\n", enc_stream.len()).into_bytes();
+        obj5.extend_from_slice(&enc_stream);
+        obj5.extend_from_slice(b"\nendstream\nendobj\n");
+
+        let objs: Vec<Vec<u8>> = vec![
+            b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_vec(),
+            b"2 0 obj\n<< /Type /Pages /Kids [4 0 R] /Count 1 >>\nendobj\n".to_vec(),
+            b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n"
+                .to_vec(),
+            b"4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] \
+              /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>\nendobj\n"
+                .to_vec(),
+            obj5,
+            format!(
+                "6 0 obj\n<< /Filter /Standard /V 1 /R 2 /P {p_val} /O <{}> /U <{}> >>\nendobj\n",
+                hex_encode(&o_val),
+                hex_encode(&u_val),
+            )
+            .into_bytes(),
+        ];
+
+        let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
+        let mut offsets = vec![0usize];
+        for obj in &objs {
+            offsets.push(out.len());
+            out.extend_from_slice(obj);
+        }
+        let xref_pos = out.len();
+        use std::fmt::Write as _;
+        let total = objs.len() + 1;
+        let id_hex = hex_encode(&id0);
+        let mut tail = format!("xref\n0 {total}\n0000000000 65535 f \n");
+        for off in &offsets[1..] {
+            let _ = writeln!(tail, "{off:010} 00000 n ");
+        }
+        let _ = write!(
+            tail,
+            "trailer\n<< /Size {total} /Root 1 0 R /Encrypt 6 0 R /ID [<{id_hex}> <{id_hex}>] >>\nstartxref\n{xref_pos}\n%%EOF\n"
+        );
+        out.extend_from_slice(tail.as_bytes());
+        std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn test_encrypted_pdf_requires_password_and_unlocks() {
+        let tmp = std::env::temp_dir().join(format!("imprint-enc-pdf-{}.pdf", std::process::id()));
+        create_encrypted_pdf(&tmp, "secret123", "owner-pw");
+
+        assert!(matches!(
+            PdfDocument::open(&tmp),
+            Err(PdfOpenError::PasswordRequired(_))
+        ));
+        assert!(matches!(
+            PdfDocument::open_with_password(&tmp, Some("wrong-pw")),
+            Err(PdfOpenError::PasswordRequired(_))
+        ));
+
+        let doc = PdfDocument::open_with_password(&tmp, Some("secret123"))
+            .expect("correct password should unlock PDF");
+        assert_eq!(doc.page_count(), 1);
+        let rendered = doc
+            .render_preview_page(0, 21000, 29700, 400, &PrintJobOptions::default())
+            .unwrap();
+        assert!(
+            rendered
+                .data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[0] < 240 || px[1] < 240 || px[2] < 240)
+        );
 
         let _ = std::fs::remove_file(&tmp);
     }

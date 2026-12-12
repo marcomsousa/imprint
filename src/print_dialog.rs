@@ -12,7 +12,7 @@ use crate::cups::{
     self, CupsError, DiscoveredPrinter, MediaChoice, PageOrientation, PageScaling,
     PrintJobOptions, PrinterDetails,
 };
-use crate::pdf::{self, PdfDocument, PdfPrintSummary};
+use crate::pdf::{self, PdfDocument, PdfOpenError, PdfPrintSummary};
 
 #[derive(Clone)]
 pub struct PrintablePrinter {
@@ -28,6 +28,7 @@ enum ZoomState {
 
 struct PrintDialogState {
     pdf_path: PathBuf,
+    pdf_password: Option<String>,
     doc: Arc<Mutex<PdfDocument>>,
     total_pdf_pages: usize,
     printers: Vec<PrintablePrinter>,
@@ -82,13 +83,189 @@ pub fn show_print_dialog(
     printers: Vec<PrintablePrinter>,
     initial_printer_idx: usize,
 ) {
-    let doc = match PdfDocument::open(&pdf_path) {
-        Ok(d) => Arc::new(Mutex::new(d)),
-        Err(err) => {
+    match PdfDocument::open(&pdf_path) {
+        Ok(doc) => present_print_dialog(
+            parent,
+            toast_overlay,
+            pdf_path,
+            None,
+            doc,
+            printers,
+            initial_printer_idx,
+        ),
+        Err(PdfOpenError::PasswordRequired(_)) => show_password_dialog(
+            parent,
+            toast_overlay,
+            pdf_path,
+            printers,
+            initial_printer_idx,
+        ),
+        Err(PdfOpenError::Other(err)) => {
             show_error_dialog(parent, "Could Not Open PDF", &err.message);
+        }
+    }
+}
+
+fn show_password_dialog(
+    parent: &adw::ApplicationWindow,
+    toast_overlay: &adw::ToastOverlay,
+    pdf_path: PathBuf,
+    printers: Vec<PrintablePrinter>,
+    initial_printer_idx: usize,
+) {
+    let file_name = pdf_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Document.pdf")
+        .to_string();
+
+    let dialog = adw::Dialog::builder()
+        .title("Unlock PDF")
+        .content_width(420)
+        .build();
+
+    let header = adw::HeaderBar::new();
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(16)
+        .margin_top(16)
+        .margin_bottom(20)
+        .margin_start(20)
+        .margin_end(20)
+        .build();
+
+    let desc = gtk::Label::builder()
+        .label(format!(
+            "\"{file_name}\" is password-protected. Enter the password to preview and print it."
+        ))
+        .wrap(true)
+        .xalign(0.0)
+        .css_classes(["dim-label"])
+        .build();
+
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
+
+    let password_entry = adw::PasswordEntryRow::builder()
+        .title("Password")
+        .activates_default(true)
+        .build();
+    list.append(&password_entry);
+
+    let err_label = gtk::Label::builder()
+        .visible(false)
+        .wrap(true)
+        .xalign(0.0)
+        .css_classes(["error"])
+        .build();
+
+    let cancel_btn = gtk::Button::builder()
+        .label("Cancel")
+        .css_classes(["pill"])
+        .build();
+    let unlock_btn = gtk::Button::builder()
+        .label("Unlock")
+        .css_classes(["suggested-action", "pill"])
+        .build();
+
+    let footer_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(10)
+        .halign(gtk::Align::End)
+        .build();
+    footer_box.append(&cancel_btn);
+    footer_box.append(&unlock_btn);
+
+    content.append(&desc);
+    content.append(&list);
+    content.append(&err_label);
+    content.append(&footer_box);
+
+    toolbar.set_content(Some(&content));
+    dialog.set_child(Some(&toolbar));
+
+    let dialog_weak = dialog.downgrade();
+    cancel_btn.connect_clicked(move |_| {
+        if let Some(d) = dialog_weak.upgrade() {
+            d.close();
+        }
+    });
+
+    let err_clear = err_label.clone();
+    password_entry.connect_changed(move |_| {
+        err_clear.set_visible(false);
+    });
+
+    let parent_c = parent.clone();
+    let toast_c = toast_overlay.clone();
+    let dialog_w = dialog.downgrade();
+    let entry_c = password_entry.clone();
+    let err_c = err_label.clone();
+    let try_unlock = Rc::new(move || {
+        let pw = entry_c.text().to_string();
+        if pw.is_empty() {
+            err_c.set_label("Please enter the document password.");
+            err_c.set_visible(true);
+            entry_c.grab_focus();
             return;
         }
-    };
+
+        match PdfDocument::open_with_password(&pdf_path, Some(&pw)) {
+            Ok(doc) => {
+                if let Some(d) = dialog_w.upgrade() {
+                    d.close();
+                }
+                present_print_dialog(
+                    &parent_c,
+                    &toast_c,
+                    pdf_path.clone(),
+                    Some(pw),
+                    doc,
+                    printers.clone(),
+                    initial_printer_idx,
+                );
+            }
+            Err(PdfOpenError::PasswordRequired(_)) => {
+                err_c.set_label("Incorrect password. Please try again.");
+                err_c.set_visible(true);
+                entry_c.grab_focus();
+            }
+            Err(PdfOpenError::Other(err)) => {
+                if let Some(d) = dialog_w.upgrade() {
+                    d.close();
+                }
+                show_error_dialog(&parent_c, "Could Not Open PDF", &err.message);
+            }
+        }
+    });
+
+    let unlock_action = Rc::clone(&try_unlock);
+    unlock_btn.connect_clicked(move |_| {
+        unlock_action();
+    });
+    password_entry.connect_entry_activated(move |_| {
+        try_unlock();
+    });
+
+    dialog.present(Some(parent));
+    password_entry.grab_focus();
+}
+
+fn present_print_dialog(
+    parent: &adw::ApplicationWindow,
+    toast_overlay: &adw::ToastOverlay,
+    pdf_path: PathBuf,
+    pdf_password: Option<String>,
+    doc: PdfDocument,
+    printers: Vec<PrintablePrinter>,
+    initial_printer_idx: usize,
+) {
+    let doc = Arc::new(Mutex::new(doc));
 
     let (total_pdf_pages, pdf_title) = {
         let guard = doc.lock().unwrap();
@@ -331,6 +508,7 @@ pub fn show_print_dialog(
 
     let state = Rc::new(PrintDialogState {
         pdf_path,
+        pdf_password,
         doc,
         total_pdf_pages,
         printers,
@@ -1086,6 +1264,7 @@ fn start_pdf_print(state: &Rc<PrintDialogState>) {
     let fallback = printer.discovered.fallback_uri.clone();
     let details = printer.details.clone();
     let pdf_path = state.pdf_path.clone();
+    let pdf_password = state.pdf_password.clone();
     let opts = state.options.borrow().clone();
     let dry_run = crate::test_page::is_env_dry_run();
     let file_name = pdf_path
@@ -1102,6 +1281,7 @@ fn start_pdf_print(state: &Rc<PrintDialogState>) {
             fallback.as_deref(),
             Some(&details),
             &pdf_path,
+            pdf_password.as_deref(),
             &opts,
             dry_run,
             None,

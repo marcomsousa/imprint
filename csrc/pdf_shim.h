@@ -11,6 +11,12 @@ extern "C" {
 typedef struct ImprintPdfDoc ImprintPdfDoc;
 
 enum {
+    IMPRINT_PDF_OK = 0,
+    IMPRINT_PDF_ERR = -1,
+    IMPRINT_PDF_ERR_ENCRYPTED = -2,
+};
+
+enum {
     IMPRINT_ORIENT_AUTO = 0,
     IMPRINT_ORIENT_PORTRAIT = 1,
     IMPRINT_ORIENT_LANDSCAPE = 2,

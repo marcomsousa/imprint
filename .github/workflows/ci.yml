@@ -30,6 +30,7 @@ jobs:
           dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
             gcc pkgconf-pkg-config rust cargo clippy \
             'pkgconfig(gtk4)' 'pkgconfig(libadwaita-1)' \
+            'pkgconfig(poppler-glib)' \
             'pkgconfig(avahi-client)' 'pkgconfig(gnutls)' \
             'pkgconfig(dbus-1)' 'pkgconfig(zlib)' \
             avahi dbus-daemon git-core python3

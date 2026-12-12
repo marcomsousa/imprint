@@ -57,11 +57,33 @@ struct ImprintPrinterDetails {
     urf_supported: *mut c_char,
     color_modes: *mut c_char,
     sides_supported: *mut c_char,
+    sides_default: *mut c_char,
     print_qualities: *mut c_char,
+    print_quality_default: *mut c_char,
     media_types: *mut c_char,
+    media_type_default: *mut c_char,
+    media_supported: *mut c_char,
+    media_ready: *mut c_char,
+    media_default: *mut c_char,
+    pwg_raster_types: *mut c_char,
+    copies_max: c_int,
+    supports_create_job: c_int,
     markers: *mut ImprintMarker,
     num_markers: usize,
 }
+
+#[repr(C)]
+struct ImprintPrintOptions {
+    media_name: *const c_char,
+    media_type: *const c_char,
+    color_mode: *const c_char,
+    sides: *const c_char,
+    print_quality: c_int,
+    resolution_dpi: c_int,
+    copies: c_int,
+}
+
+enum ImprintRasterStream {}
 
 #[repr(C)]
 struct ImprintRasterConfig {
@@ -105,10 +127,24 @@ unsafe extern "C" {
         err_buf_len: usize,
     ) -> c_int;
     fn imprint_free_printer_details(details: *mut ImprintPrinterDetails);
+    fn imprint_resolve_media_dimensions(
+        media_name: *const c_char,
+        width_mm100: *mut c_int,
+        length_mm100: *mut c_int,
+    ) -> c_int;
     fn imprint_query_raster_config(
         uri: *const c_char,
         fallback_uri: *const c_char,
         timeout_ms: c_int,
+        out: *mut ImprintRasterConfig,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
+    fn imprint_query_raster_config_with_options(
+        uri: *const c_char,
+        fallback_uri: *const c_char,
+        timeout_ms: c_int,
+        opts: *const ImprintPrintOptions,
         out: *mut ImprintRasterConfig,
         err_buf: *mut c_char,
         err_buf_len: usize,
@@ -126,6 +162,46 @@ unsafe extern "C" {
         err_buf_len: usize,
     ) -> c_int;
     fn imprint_free_buffer(buf: *mut u8);
+    fn imprint_raster_stream_new(
+        cfg: *const ImprintRasterConfig,
+        opts: *const ImprintPrintOptions,
+        total_pages: c_uint,
+        out: *mut *mut ImprintRasterStream,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
+    fn imprint_raster_stream_write_page(
+        stream: *mut ImprintRasterStream,
+        cairo_xrgb_data: *const u8,
+        stride: c_int,
+        width: c_uint,
+        height: c_uint,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
+    fn imprint_raster_stream_finish(
+        stream: *mut ImprintRasterStream,
+        out_data: *mut *mut u8,
+        out_len: *mut usize,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
+    fn imprint_raster_stream_free(stream: *mut ImprintRasterStream);
+    fn imprint_submit_document(
+        uri: *const c_char,
+        fallback_uri: *const c_char,
+        timeout_ms: c_int,
+        job_name: *const c_char,
+        document_format: *const c_char,
+        supports_create_job: c_int,
+        opts: *const ImprintPrintOptions,
+        cfg: *const ImprintRasterConfig,
+        doc_data: *const u8,
+        doc_len: usize,
+        out: *mut ImprintPrintResult,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
     fn imprint_submit_raster_page(
         uri: *const c_char,
         fallback_uri: *const c_char,
@@ -261,9 +337,224 @@ pub struct PrinterDetails {
     pub urf_supported: Option<String>,
     pub color_modes: Option<String>,
     pub sides_supported: Option<String>,
+    pub sides_default: Option<String>,
     pub print_qualities: Option<String>,
+    pub print_quality_default: Option<String>,
     pub media_types: Option<String>,
+    pub media_type_default: Option<String>,
+    pub media_supported: Option<String>,
+    pub media_ready: Option<String>,
+    pub media_default: Option<String>,
+    pub pwg_raster_types: Option<String>,
+    pub copies_max: i32,
+    pub supports_create_job: bool,
     pub markers: Vec<MarkerInfo>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageOrientation {
+    Auto,
+    Portrait,
+    Landscape,
+}
+
+impl PageOrientation {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Portrait => "Portrait",
+            Self::Landscape => "Landscape",
+        }
+    }
+
+    pub fn from_keyword(s: &str) -> Result<Self, CupsError> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "portrait" => Ok(Self::Portrait),
+            "landscape" => Ok(Self::Landscape),
+            other => Err(CupsError {
+                message: format!("Invalid orientation '{other}' (expected auto, portrait, or landscape)"),
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageScaling {
+    FitToPage,
+    ActualSize,
+    FillPage,
+}
+
+impl PageScaling {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FitToPage => "Fit to Page",
+            Self::ActualSize => "Actual Size (100%)",
+            Self::FillPage => "Fill Page",
+        }
+    }
+
+    pub fn from_keyword(s: &str) -> Result<Self, CupsError> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "fit" | "fit-to-page" => Ok(Self::FitToPage),
+            "none" | "actual" | "actual-size" => Ok(Self::ActualSize),
+            "fill" | "fill-page" => Ok(Self::FillPage),
+            other => Err(CupsError {
+                message: format!("Invalid scaling '{other}' (expected fit, none, or fill)"),
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaChoice {
+    pub keyword: String,
+    pub label: String,
+    pub width_mm100: i32,
+    pub length_mm100: i32,
+    pub is_ready: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrintJobOptions {
+    pub copies: i32,
+    pub color_mode: Option<String>,
+    pub sides: Option<String>,
+    pub media: Option<String>,
+    pub media_type: Option<String>,
+    pub print_quality: Option<String>,
+    pub resolution_dpi: Option<i32>,
+    pub orientation: PageOrientation,
+    pub scaling: PageScaling,
+    pub page_range: String,
+}
+
+impl Default for PrintJobOptions {
+    fn default() -> Self {
+        Self {
+            copies: 1,
+            color_mode: None,
+            sides: Some("one-sided".to_string()),
+            media: None,
+            media_type: None,
+            print_quality: Some("normal".to_string()),
+            resolution_dpi: None,
+            orientation: PageOrientation::Auto,
+            scaling: PageScaling::FitToPage,
+            page_range: String::new(),
+        }
+    }
+}
+
+impl PrintJobOptions {
+    pub fn from_printer_details(details: &PrinterDetails) -> Self {
+        let color_modes = details.supported_color_modes();
+        let color_mode = details
+            .color_mode_default
+            .clone()
+            .filter(|def| color_modes.iter().any(|m| m.eq_ignore_ascii_case(def)))
+            .or_else(|| {
+                color_modes
+                    .iter()
+                    .find(|m| m.eq_ignore_ascii_case("auto"))
+                    .or_else(|| color_modes.iter().find(|m| m.eq_ignore_ascii_case("color")))
+                    .or_else(|| color_modes.first())
+                    .cloned()
+            });
+
+        let sides_list = details.supported_sides();
+        let sides = details
+            .sides_default
+            .clone()
+            .filter(|def| sides_list.iter().any(|s| s.eq_ignore_ascii_case(def)))
+            .or_else(|| {
+                sides_list
+                    .iter()
+                    .find(|s| s.eq_ignore_ascii_case("one-sided"))
+                    .or_else(|| sides_list.first())
+                    .cloned()
+            })
+            .or_else(|| Some("one-sided".to_string()));
+
+        let media_list = details.supported_media();
+        let media = details
+            .media_default
+            .clone()
+            .filter(|def| {
+                media_list
+                    .iter()
+                    .any(|m| m.is_ready && m.keyword.eq_ignore_ascii_case(def))
+            })
+            .or_else(|| media_list.iter().find(|m| m.is_ready).map(|m| m.keyword.clone()))
+            .or_else(|| details.media_default.clone())
+            .or_else(|| media_list.first().map(|m| m.keyword.clone()));
+
+        let media_types = details.supported_media_types();
+        let media_type = details
+            .media_type_default
+            .clone()
+            .filter(|def| media_types.iter().any(|t| t.eq_ignore_ascii_case(def)))
+            .or_else(|| {
+                media_types
+                    .iter()
+                    .find(|t| t.eq_ignore_ascii_case("stationery"))
+                    .or_else(|| media_types.first())
+                    .cloned()
+            });
+
+        let qualities = details.supported_qualities();
+        let print_quality = details
+            .print_quality_default
+            .clone()
+            .filter(|def| qualities.iter().any(|q| q.eq_ignore_ascii_case(def)))
+            .or_else(|| {
+                qualities
+                    .iter()
+                    .find(|q| q.eq_ignore_ascii_case("normal"))
+                    .or_else(|| qualities.first())
+                    .cloned()
+            })
+            .or_else(|| Some("normal".to_string()));
+
+        let dpis = details.supported_dpis();
+        let resolution_dpi = dpis
+            .iter()
+            .copied()
+            .find(|&d| d == 300)
+            .or_else(|| dpis.iter().copied().find(|&d| d >= 300))
+            .or_else(|| dpis.first().copied());
+
+        Self {
+            copies: 1,
+            color_mode,
+            sides,
+            media,
+            media_type,
+            print_quality,
+            resolution_dpi,
+            orientation: PageOrientation::Auto,
+            scaling: PageScaling::FitToPage,
+            page_range: String::new(),
+        }
+    }
+
+    pub fn is_monochrome(&self) -> bool {
+        self.color_mode.as_deref().is_some_and(|m| {
+            m.eq_ignore_ascii_case("monochrome")
+                || m.eq_ignore_ascii_case("auto-monochrome")
+                || m.eq_ignore_ascii_case("process-monochrome")
+        })
+    }
+
+    pub fn quality_ipp_code(&self) -> i32 {
+        match self.print_quality.as_deref().map(str::to_ascii_lowercase).as_deref() {
+            Some("draft") | Some("3") => 3,
+            Some("high") | Some("5") => 5,
+            Some("normal") | Some("4") | None => 4,
+            _ => 4,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -454,8 +745,17 @@ pub fn probe_printer(
         urf_supported: unsafe { ptr_to_opt_string(raw.urf_supported) },
         color_modes: unsafe { ptr_to_opt_string(raw.color_modes) },
         sides_supported: unsafe { ptr_to_opt_string(raw.sides_supported) },
+        sides_default: unsafe { ptr_to_opt_string(raw.sides_default) },
         print_qualities: unsafe { ptr_to_opt_string(raw.print_qualities) },
+        print_quality_default: unsafe { ptr_to_opt_string(raw.print_quality_default) },
         media_types: unsafe { ptr_to_opt_string(raw.media_types) },
+        media_type_default: unsafe { ptr_to_opt_string(raw.media_type_default) },
+        media_supported: unsafe { ptr_to_opt_string(raw.media_supported) },
+        media_ready: unsafe { ptr_to_opt_string(raw.media_ready) },
+        media_default: unsafe { ptr_to_opt_string(raw.media_default) },
+        pwg_raster_types: unsafe { ptr_to_opt_string(raw.pwg_raster_types) },
+        copies_max: raw.copies_max.max(1),
+        supports_create_job: raw.supports_create_job != 0,
         markers,
     };
 
@@ -524,10 +824,75 @@ impl OwnedCRasterConfig {
     }
 }
 
+struct OwnedCPrintOptions {
+    _media_name: Option<CString>,
+    _media_type: Option<CString>,
+    _color_mode: Option<CString>,
+    _sides: Option<CString>,
+    raw: ImprintPrintOptions,
+}
+
+impl OwnedCPrintOptions {
+    fn new(opts: &PrintJobOptions) -> Result<Self, CupsError> {
+        let opt_cstr = |s: Option<&str>, label: &str| -> Result<Option<CString>, CupsError> {
+            match s.map(str::trim).filter(|v| !v.is_empty()) {
+                Some(v) => Ok(Some(CString::new(v).map_err(|_| CupsError {
+                    message: format!("{label} contains invalid NUL byte"),
+                })?)),
+                None => Ok(None),
+            }
+        };
+
+        let media_name = opt_cstr(opts.media.as_deref(), "Media name")?;
+        let media_type = opt_cstr(opts.media_type.as_deref(), "Media type")?;
+        let color_mode = opt_cstr(opts.color_mode.as_deref(), "Color mode")?;
+        let sides = opt_cstr(opts.sides.as_deref(), "Sides")?;
+
+        let raw = ImprintPrintOptions {
+            media_name: media_name.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            media_type: media_type.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            color_mode: color_mode.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            sides: sides.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            print_quality: opts.quality_ipp_code() as c_int,
+            resolution_dpi: opts.resolution_dpi.unwrap_or(0) as c_int,
+            copies: opts.copies.max(1) as c_int,
+        };
+
+        Ok(Self {
+            _media_name: media_name,
+            _media_type: media_type,
+            _color_mode: color_mode,
+            _sides: sides,
+            raw,
+        })
+    }
+}
+
+pub fn resolve_media_dimensions(media_name: &str) -> Option<(i32, i32)> {
+    let c_media = CString::new(media_name.trim()).ok()?;
+    let mut w: c_int = 0;
+    let mut l: c_int = 0;
+    let rc = unsafe { imprint_resolve_media_dimensions(c_media.as_ptr(), &mut w, &mut l) };
+    if rc == 0 && w > 0 && l > 0 {
+        Some((w as i32, l as i32))
+    } else {
+        None
+    }
+}
+
 pub fn query_raster_config(
     uri: &str,
     fallback_uri: Option<&str>,
     timeout_ms: i32,
+) -> Result<RasterConfig, CupsError> {
+    query_raster_config_with_options(uri, fallback_uri, timeout_ms, None)
+}
+
+pub fn query_raster_config_with_options(
+    uri: &str,
+    fallback_uri: Option<&str>,
+    timeout_ms: i32,
+    opts: Option<&PrintJobOptions>,
 ) -> Result<RasterConfig, CupsError> {
     let c_uri = CString::new(uri).map_err(|_| CupsError {
         message: "Printer URI contains invalid NUL byte".to_string(),
@@ -538,19 +903,31 @@ pub fn query_raster_config(
         })?),
         _ => None,
     };
+    let c_opts = opts.map(OwnedCPrintOptions::new).transpose()?;
 
     let mut raw = unsafe { std::mem::zeroed::<ImprintRasterConfig>() };
     let mut err_buf = vec![0u8; 512];
 
     let rc = unsafe {
-        imprint_query_raster_config(
-            c_uri.as_ptr(),
-            c_fallback.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
-            timeout_ms as c_int,
-            &mut raw,
-            err_buf.as_mut_ptr() as *mut c_char,
-            err_buf.len(),
-        )
+        match c_opts.as_ref() {
+            Some(o) => imprint_query_raster_config_with_options(
+                c_uri.as_ptr(),
+                c_fallback.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+                timeout_ms as c_int,
+                &o.raw,
+                &mut raw,
+                err_buf.as_mut_ptr() as *mut c_char,
+                err_buf.len(),
+            ),
+            None => imprint_query_raster_config(
+                c_uri.as_ptr(),
+                c_fallback.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+                timeout_ms as c_int,
+                &mut raw,
+                err_buf.as_mut_ptr() as *mut c_char,
+                err_buf.len(),
+            ),
+        }
     };
 
     if rc != 0 {
@@ -642,6 +1019,183 @@ pub fn encode_raster_page(
     Ok(encoded)
 }
 
+pub struct RasterStream {
+    ptr: *mut ImprintRasterStream,
+}
+
+impl RasterStream {
+    pub fn new(
+        cfg: &RasterConfig,
+        opts: Option<&PrintJobOptions>,
+        total_pages: u32,
+    ) -> Result<Self, CupsError> {
+        let c_cfg = OwnedCRasterConfig::new(cfg)?;
+        let c_opts = opts.map(OwnedCPrintOptions::new).transpose()?;
+        let mut ptr: *mut ImprintRasterStream = std::ptr::null_mut();
+        let mut err_buf = vec![0u8; 512];
+
+        let rc = unsafe {
+            imprint_raster_stream_new(
+                &c_cfg.raw,
+                c_opts.as_ref().map_or(std::ptr::null(), |o| &o.raw),
+                total_pages as c_uint,
+                &mut ptr,
+                err_buf.as_mut_ptr() as *mut c_char,
+                err_buf.len(),
+            )
+        };
+
+        if rc != 0 || ptr.is_null() {
+            if !ptr.is_null() {
+                unsafe { imprint_raster_stream_free(ptr) };
+            }
+            return Err(c_err_message(&err_buf, "Failed to initialize raster stream"));
+        }
+
+        Ok(Self { ptr })
+    }
+
+    pub fn write_page(
+        &mut self,
+        cairo_xrgb_data: &[u8],
+        stride: i32,
+        width: u32,
+        height: u32,
+    ) -> Result<(), CupsError> {
+        validate_surface_slice(cairo_xrgb_data, stride, width, height)?;
+        let mut err_buf = vec![0u8; 512];
+        let rc = unsafe {
+            imprint_raster_stream_write_page(
+                self.ptr,
+                cairo_xrgb_data.as_ptr(),
+                stride as c_int,
+                width as c_uint,
+                height as c_uint,
+                err_buf.as_mut_ptr() as *mut c_char,
+                err_buf.len(),
+            )
+        };
+        if rc != 0 {
+            return Err(c_err_message(&err_buf, "Failed to write raster page"));
+        }
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<Vec<u8>, CupsError> {
+        let mut out_ptr: *mut u8 = std::ptr::null_mut();
+        let mut out_len: usize = 0;
+        let mut err_buf = vec![0u8; 512];
+
+        let ptr = self.ptr;
+        self.ptr = std::ptr::null_mut();
+
+        let rc = unsafe {
+            imprint_raster_stream_finish(
+                ptr,
+                &mut out_ptr,
+                &mut out_len,
+                err_buf.as_mut_ptr() as *mut c_char,
+                err_buf.len(),
+            )
+        };
+
+        if rc != 0 || out_ptr.is_null() {
+            if !out_ptr.is_null() {
+                unsafe { imprint_free_buffer(out_ptr) };
+            }
+            return Err(c_err_message(&err_buf, "Failed to finalize raster stream"));
+        }
+
+        let encoded = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
+        unsafe { imprint_free_buffer(out_ptr) };
+        Ok(encoded)
+    }
+}
+
+impl Drop for RasterStream {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            unsafe { imprint_raster_stream_free(self.ptr) };
+            self.ptr = std::ptr::null_mut();
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn submit_document(
+    uri: &str,
+    fallback_uri: Option<&str>,
+    timeout_ms: i32,
+    job_name: &str,
+    document_format: &str,
+    supports_create_job: bool,
+    opts: Option<&PrintJobOptions>,
+    cfg: &RasterConfig,
+    doc_data: &[u8],
+) -> Result<PrintJobResult, CupsError> {
+    if doc_data.is_empty() {
+        return Err(CupsError {
+            message: "Cannot submit an empty document".to_string(),
+        });
+    }
+    let c_uri = CString::new(uri).map_err(|_| CupsError {
+        message: "Printer URI contains invalid NUL byte".to_string(),
+    })?;
+    let c_fallback = match fallback_uri {
+        Some(f) if !f.is_empty() => Some(CString::new(f).map_err(|_| CupsError {
+            message: "Fallback URI contains invalid NUL byte".to_string(),
+        })?),
+        _ => None,
+    };
+    let c_job_name = CString::new(job_name).map_err(|_| CupsError {
+        message: "Job name contains invalid NUL byte".to_string(),
+    })?;
+    let c_format = CString::new(document_format).map_err(|_| CupsError {
+        message: "Document format contains invalid NUL byte".to_string(),
+    })?;
+    let c_opts = opts.map(OwnedCPrintOptions::new).transpose()?;
+    let c_cfg = OwnedCRasterConfig::new(cfg)?;
+
+    let mut raw = unsafe { std::mem::zeroed::<ImprintPrintResult>() };
+    let mut err_buf = vec![0u8; 512];
+
+    let rc = unsafe {
+        imprint_submit_document(
+            c_uri.as_ptr(),
+            c_fallback.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            timeout_ms as c_int,
+            c_job_name.as_ptr(),
+            c_format.as_ptr(),
+            if supports_create_job { 1 } else { 0 },
+            c_opts.as_ref().map_or(std::ptr::null(), |o| &o.raw),
+            &c_cfg.raw,
+            doc_data.as_ptr(),
+            doc_data.len(),
+            &mut raw,
+            err_buf.as_mut_ptr() as *mut c_char,
+            err_buf.len(),
+        )
+    };
+
+    if rc != 0 {
+        unsafe { imprint_free_print_result(&mut raw) };
+        return Err(c_err_message(&err_buf, "Failed to submit IPP print job"));
+    }
+
+    let result = PrintJobResult {
+        job_id: raw.job_id as i32,
+        bytes_sent: raw.bytes_sent,
+        active_uri: unsafe { ptr_to_opt_string(raw.active_uri) }
+            .unwrap_or_else(|| cfg.active_uri.clone()),
+        document_format: unsafe { ptr_to_opt_string(raw.document_format) }
+            .unwrap_or_else(|| document_format.to_string()),
+        raster_config: cfg.clone(),
+    };
+
+    unsafe { imprint_free_print_result(&mut raw) };
+    Ok(result)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn submit_raster_page(
     uri: &str,
@@ -717,6 +1271,279 @@ pub fn supports_driverless_raster(details: &PrinterDetails) -> bool {
         trimmed.eq_ignore_ascii_case("image/pwg-raster")
             || trimmed.eq_ignore_ascii_case("image/urf")
     })
+}
+
+fn split_csv_unique(raw: Option<&str>) -> Vec<String> {
+    let Some(raw) = raw else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if !out.iter().any(|existing: &String| existing.eq_ignore_ascii_case(item)) {
+            out.push(item.to_string());
+        }
+    }
+    out
+}
+
+pub fn friendly_media_label(keyword: &str) -> String {
+    let (w_mm100, l_mm100) = resolve_media_dimensions(keyword)
+        .or_else(|| parse_media_suffix_mm100(keyword))
+        .unwrap_or((0, 0));
+
+    let base_name = match keyword {
+        k if k.starts_with("iso_a4_") => "A4",
+        k if k.starts_with("iso_a5_") => "A5",
+        k if k.starts_with("iso_a3_") => "A3",
+        k if k.starts_with("iso_a6_") => "A6",
+        k if k.starts_with("na_letter_") => "US Letter",
+        k if k.starts_with("na_legal_") => "US Legal",
+        k if k.starts_with("na_ledger_") => "US Ledger",
+        k if k.starts_with("na_executive_") => "Executive",
+        k if k.starts_with("jis_b5_") => "JIS B5",
+        k if k.starts_with("iso_b5_") => "ISO B5",
+        k if k.starts_with("iso_c5_") => "Envelope C5",
+        k if k.starts_with("iso_dl_") => "Envelope DL",
+        k if k.starts_with("na_number-10_") => "Envelope #10",
+        k if k.starts_with("oe_photo-l_") => "Photo L",
+        k if k.starts_with("oe_photo-4x6_") || k.starts_with("na_index-4x6_") => "4×6 Photo",
+        k if k.starts_with("na_5x7_") => "5×7 Photo",
+        k if k.starts_with("na_govt-letter_") => "Government Letter",
+        _ => keyword,
+    };
+
+    if w_mm100 > 0 && l_mm100 > 0 {
+        let w_mm = (w_mm100 as f64 / 100.0).round() as i32;
+        let l_mm = (l_mm100 as f64 / 100.0).round() as i32;
+        format!("{base_name} ({w_mm} × {l_mm} mm)")
+    } else {
+        base_name.to_string()
+    }
+}
+
+fn parse_media_suffix_mm100(keyword: &str) -> Option<(i32, i32)> {
+    let dims = keyword.rsplit('_').next()?;
+    if let Some(body) = dims.strip_suffix("mm") {
+        let (w, l) = body.split_once('x')?;
+        let wf: f64 = w.parse().ok()?;
+        let lf: f64 = l.parse().ok()?;
+        return Some(((wf * 100.0).round() as i32, (lf * 100.0).round() as i32));
+    }
+    if let Some(body) = dims.strip_suffix("in") {
+        let (w, l) = body.split_once('x')?;
+        let wf: f64 = w.parse().ok()?;
+        let lf: f64 = l.parse().ok()?;
+        return Some(((wf * 2540.0).round() as i32, (lf * 2540.0).round() as i32));
+    }
+    None
+}
+
+pub fn friendly_option_label(value: &str) -> String {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "auto" => "Auto".to_string(),
+        "auto-monochrome" => "Auto Monochrome".to_string(),
+        "color" => "Color".to_string(),
+        "monochrome" => "Monochrome".to_string(),
+        "process-monochrome" => "Process Monochrome".to_string(),
+        "one-sided" => "One-Sided".to_string(),
+        "two-sided-long-edge" => "Two-Sided (Long Edge)".to_string(),
+        "two-sided-short-edge" => "Two-Sided (Short Edge)".to_string(),
+        "draft" | "3" => "Draft".to_string(),
+        "normal" | "4" => "Normal".to_string(),
+        "high" | "5" => "High".to_string(),
+        "stationery" => "Plain Paper".to_string(),
+        "stationery-coated" => "Coated Paper".to_string(),
+        "stationery-heavyweight" => "Heavyweight Paper".to_string(),
+        "photographic" => "Photo Paper".to_string(),
+        "photographic-glossy" => "Glossy Photo Paper".to_string(),
+        "photographic-high-gloss" => "High Gloss Photo Paper".to_string(),
+        "photographic-matte" => "Matte Photo Paper".to_string(),
+        "photographic-satin" => "Satin Photo Paper".to_string(),
+        "photographic-semi-gloss" => "Semi-Gloss Photo Paper".to_string(),
+        "envelope" => "Envelope".to_string(),
+        "cardstock" => "Cardstock".to_string(),
+        "labels" => "Labels".to_string(),
+        "transparency" => "Transparency".to_string(),
+        other => other
+            .split('-')
+            .map(|part| {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(c) => format!("{}{}", c.to_ascii_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+impl PrinterDetails {
+    pub fn supports_pdf_direct(&self) -> bool {
+        self.document_formats.as_deref().is_some_and(|formats| {
+            formats
+                .split(',')
+                .any(|f| f.trim().eq_ignore_ascii_case("application/pdf"))
+        })
+    }
+
+    pub fn supports_pdf_printing(&self) -> bool {
+        supports_driverless_raster(self) || self.supports_pdf_direct()
+    }
+
+    pub fn supported_color_modes(&self) -> Vec<String> {
+        let modes = split_csv_unique(self.color_modes.as_deref());
+        if modes.is_empty() {
+            vec!["color".to_string(), "monochrome".to_string()]
+        } else {
+            modes
+        }
+    }
+
+    pub fn supported_sides(&self) -> Vec<String> {
+        let sides = split_csv_unique(self.sides_supported.as_deref());
+        if sides.is_empty() {
+            vec!["one-sided".to_string()]
+        } else {
+            sides
+        }
+    }
+
+    pub fn supported_qualities(&self) -> Vec<String> {
+        let qualities = split_csv_unique(self.print_qualities.as_deref());
+        if qualities.is_empty() {
+            vec!["normal".to_string()]
+        } else {
+            qualities
+        }
+    }
+
+    pub fn supported_media_types(&self) -> Vec<String> {
+        split_csv_unique(self.media_types.as_deref())
+    }
+
+    pub fn supported_dpis(&self) -> Vec<i32> {
+        let mut dpis = Vec::new();
+
+        let is_pwg = self
+            .document_formats
+            .as_deref()
+            .is_some_and(|f| f.to_ascii_lowercase().contains("image/pwg-raster"));
+
+        let res_source = if is_pwg {
+            self.pwg_resolutions
+                .as_deref()
+                .or(self.printer_resolutions.as_deref())
+        } else {
+            None
+        };
+
+        if let Some(src) = res_source {
+            for token in src.split(',').map(str::trim) {
+                if let Some(digits) = token.strip_suffix("dpi") {
+                    let first = digits.split('x').next().unwrap_or(digits);
+                    if let Ok(val) = first.parse::<i32>() {
+                        push_dpi(&mut dpis, val);
+                    }
+                } else if let Some(digits) = token.strip_suffix("dpcm") {
+                    let first = digits.split('x').next().unwrap_or(digits);
+                    if let Ok(val) = first.parse::<i32>() {
+                        push_dpi(&mut dpis, (val as f64 * 2.54).round() as i32);
+                    }
+                }
+            }
+        }
+
+        if dpis.is_empty()
+            && let Some(urf) = self.urf_supported.as_deref()
+        {
+            for token in urf.split(',').map(str::trim) {
+                if let Some(rest) = token.strip_prefix("RS") {
+                    for part in rest.split('-') {
+                        if let Ok(val) = part.parse::<i32>() {
+                            push_dpi(&mut dpis, val);
+                        }
+                    }
+                }
+            }
+        }
+
+        if dpis.is_empty()
+            && let Some(src) = self.printer_resolutions.as_deref()
+        {
+            for token in src.split(',').map(str::trim) {
+                if let Some(digits) = token.strip_suffix("dpi") {
+                    let first = digits.split('x').next().unwrap_or(digits);
+                    if let Ok(val) = first.parse::<i32>() {
+                        push_dpi(&mut dpis, val);
+                    }
+                }
+            }
+        }
+
+        if dpis.is_empty() {
+            dpis.push(300);
+        }
+        dpis.sort_unstable();
+        dpis
+    }
+
+    pub fn supported_media(&self) -> Vec<MediaChoice> {
+        let ready_list = split_csv_unique(self.media_ready.as_deref());
+        let supported_list = split_csv_unique(self.media_supported.as_deref());
+        let mut choices = Vec::new();
+
+        for kw in &ready_list {
+            push_media_choice(&mut choices, kw, true);
+        }
+        if let Some(def) = self.media_default.as_deref() {
+            push_media_choice(
+                &mut choices,
+                def,
+                ready_list.iter().any(|r| r.eq_ignore_ascii_case(def)),
+            );
+        }
+        for kw in &supported_list {
+            push_media_choice(&mut choices, kw, false);
+        }
+
+        if choices.is_empty() {
+            push_media_choice(&mut choices, "iso_a4_210x297mm", true);
+            push_media_choice(&mut choices, "na_letter_8.5x11in", false);
+        }
+        choices
+    }
+}
+
+fn push_dpi(dpis: &mut Vec<i32>, dpi: i32) {
+    if dpi > 0 && !dpis.contains(&dpi) {
+        dpis.push(dpi);
+    }
+}
+
+fn push_media_choice(choices: &mut Vec<MediaChoice>, kw: &str, is_ready: bool) {
+    if kw.starts_with("custom_") {
+        return;
+    }
+    if let Some(existing) = choices
+        .iter_mut()
+        .find(|c| c.keyword.eq_ignore_ascii_case(kw))
+    {
+        existing.is_ready |= is_ready;
+        return;
+    }
+    let (w, l) = resolve_media_dimensions(kw)
+        .or_else(|| parse_media_suffix_mm100(kw))
+        .unwrap_or((0, 0));
+    if w > 0 && l > 0 {
+        choices.push(MediaChoice {
+            keyword: kw.to_string(),
+            label: friendly_media_label(kw),
+            width_mm100: w,
+            length_mm100: l,
+            is_ready,
+        });
+    }
 }
 
 pub fn format_bytes(bytes: usize) -> String {
@@ -893,15 +1720,29 @@ mod tests {
             printer_resolutions: None,
             urf_supported: None,
             color_modes: Some("color, monochrome, auto".to_string()),
-            sides_supported: None,
-            print_qualities: None,
-            media_types: None,
+            sides_supported: Some("one-sided, two-sided-long-edge".to_string()),
+            sides_default: Some("one-sided".to_string()),
+            print_qualities: Some("draft, normal, high".to_string()),
+            print_quality_default: Some("normal".to_string()),
+            media_types: Some("stationery, photographic-glossy".to_string()),
+            media_type_default: Some("stationery".to_string()),
+            media_supported: Some("iso_a4_210x297mm, na_letter_8.5x11in".to_string()),
+            media_ready: Some("iso_a4_210x297mm".to_string()),
+            media_default: Some("iso_a4_210x297mm".to_string()),
+            pwg_raster_types: Some("srgb_8, sgray_8".to_string()),
+            copies_max: 99,
+            supports_create_job: true,
             markers: vec![],
         };
         let summary = best_raster_capability(&details);
         assert!(summary.contains("PWG Raster (300dpi, 600dpi)"));
         assert!(summary.contains("Apple Raster (URF)"));
         assert!(summary.contains("Direct JPEG"));
+        assert_eq!(details.supported_dpis(), vec![300, 600]);
+        let opts = PrintJobOptions::from_printer_details(&details);
+        assert_eq!(opts.color_mode.as_deref(), Some("auto"));
+        assert_eq!(opts.media.as_deref(), Some("iso_a4_210x297mm"));
+        assert_eq!(opts.resolution_dpi, Some(300));
     }
 
     #[test]
@@ -923,17 +1764,29 @@ mod tests {
             document_formats: Some("application/pdf, image/pwg-raster".to_string()),
             pwg_resolutions: None,
             printer_resolutions: None,
-            urf_supported: None,
+            urf_supported: Some("RS300-600, W8, SRGB24".to_string()),
             color_modes: None,
             sides_supported: None,
+            sides_default: None,
             print_qualities: None,
+            print_quality_default: None,
             media_types: None,
+            media_type_default: None,
+            media_supported: None,
+            media_ready: None,
+            media_default: None,
+            pwg_raster_types: None,
+            copies_max: 99,
+            supports_create_job: true,
             markers: vec![],
         };
         assert!(supports_driverless_raster(&details));
+        assert!(details.supports_pdf_direct());
+        assert_eq!(details.supported_dpis(), vec![300, 600]);
 
         details.document_formats = Some("image/urf".to_string());
         assert!(supports_driverless_raster(&details));
+        assert!(!details.supports_pdf_direct());
 
         details.document_formats = Some("application/postscript, image/jpeg".to_string());
         assert!(!supports_driverless_raster(&details));
@@ -944,5 +1797,7 @@ mod tests {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(2048), "2.0 KiB");
         assert_eq!(format_bytes(1024 * 1024 * 3 / 2), "1.50 MiB");
+        assert_eq!(friendly_media_label("iso_a4_210x297mm"), "A4 (210 × 297 mm)");
+        assert_eq!(friendly_media_label("na_letter_8.5x11in"), "US Letter (216 × 279 mm)");
     }
 }

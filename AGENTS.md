@@ -66,5 +66,6 @@
 
 - **Versioning & Changelog Policy:** Always increment the semantic version in `Cargo.toml`, `Cargo.lock`, and `data/io.github.marcomsousa.Imprint.metainfo.xml`, and record changes in `CHANGELOG.md` before cutting any `vX.Y.Z` release tag.
 - **Never commit or push `PLAN.md`:** `PLAN.md` is excluded via `.git/info/exclude`. Always stage specific files (`git add <files>`) instead of blind `git add -A`.
+- **Branch Protection & PR-First Workflow:** The `main` branch is protected (`enforce_admins: true`, required status checks: `Build, Unit Tests, Clippy & Mock IPP` and `Verify Version, Changelog & Cargo Sources`). Never push directly to `main`; always create a feature branch, open a Pull Request, and let CI validate all checks before merging.
 - **GitHub Identity:** Use account `marcomsousa` (`Marco Sousa <marcomsousa@gmail.com>`). Never commit, push, or open PRs without explicit user confirmation.
 - **Flathub Generative AI Policy:** `io.github.marcomsousa.Imprint.yml` is strictly for local/upstream development. Any future Flathub submission manifest, patches, and PR descriptions must be authored manually by a human without AI assistance, and AI assistance in upstream source/docs must be disclosed in the submission.

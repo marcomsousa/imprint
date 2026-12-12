@@ -2,9 +2,10 @@
 Type=Application
 Name=Imprint
 Comment=Discover and print directly to IPP network printers
-Exec=imprint
+Exec=imprint %f
 Icon=io.github.marcomsousa.Imprint
 Terminal=false
 Categories=Utility;Office;Printing;GTK;
-Keywords=printer;ipp;cups;print;network;
+Keywords=printer;ipp;cups;print;network;pdf;
+MimeType=application/pdf;
 StartupNotify=true

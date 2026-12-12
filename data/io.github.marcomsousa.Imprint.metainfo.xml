@@ -40,7 +40,7 @@
   <releases>
     <release version="0.3.0" date="2026-12-12">
       <description>
-        <p>Added PDF document printing powered by poppler-glib with an interactive Print Preview mode, XDG portal file chooser, drag-and-drop support, and dynamic IPP printer options including copies, custom page ranges, color mode, duplex, paper size, media type, print quality, resolution, orientation, and scaling.</p>
+        <p>Added PDF document printing powered by poppler-glib with an interactive Print Preview mode, XDG portal file chooser, drag-and-drop support, dynamic IPP printer options (copies, custom page ranges, color mode, duplex, paper size, media type, print quality, resolution, orientation, and scaling), and removal of manually added printers with Undo support.</p>
       </description>
     </release>
     <release version="0.2.4" date="2026-12-12">

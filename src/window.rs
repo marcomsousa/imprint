@@ -34,6 +34,7 @@ pub struct ImprintWindow {
     error_page: adw::StatusPage,
     refresh_button: gtk::Button,
     reprobe_button: gtk::Button,
+    remove_button: gtk::Button,
     print_pdf_button: gtk::Button,
     test_print_button: gtk::Button,
     test_print_content: adw::ButtonContent,
@@ -165,9 +166,15 @@ impl ImprintWindow {
             .tooltip_text("Refresh printer IPP attributes")
             .visible(false)
             .build();
+        let remove_button = gtk::Button::builder()
+            .icon_name("user-trash-symbolic")
+            .tooltip_text("Remove manually added printer")
+            .visible(false)
+            .build();
         detail_header.pack_end(&print_pdf_button);
         detail_header.pack_end(&test_print_button);
         detail_header.pack_end(&reprobe_button);
+        detail_header.pack_end(&remove_button);
 
         let detail_stack = gtk::Stack::new();
         detail_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
@@ -249,6 +256,7 @@ impl ImprintWindow {
             error_page,
             refresh_button,
             reprobe_button,
+            remove_button,
             print_pdf_button,
             test_print_button,
             test_print_content,
@@ -296,6 +304,21 @@ impl ImprintWindow {
         self.reprobe_button.connect_clicked(move |_| {
             if let Some(idx) = *this.selected_index.borrow() {
                 this.probe_printer_at(idx, true);
+            }
+        });
+
+        let this = Rc::clone(self);
+        self.remove_button.connect_clicked(move |_| {
+            let uri = (*this.selected_index.borrow()).and_then(|idx| {
+                let printers = this.printers.borrow();
+                let entry = printers.get(idx)?;
+                entry
+                    .discovered
+                    .is_manual
+                    .then(|| entry.discovered.uri.clone())
+            });
+            if let Some(uri) = uri {
+                this.remove_manual_printer(&uri);
             }
         });
 
@@ -370,6 +393,9 @@ impl ImprintWindow {
     ) {
         match result {
             Ok(discovered) => {
+                let prev_selected_uri = (*self.selected_index.borrow())
+                    .and_then(|idx| self.printers.borrow().get(idx).map(|e| e.discovered.uri.clone()));
+
                 // Preserve any manually added printers that aren't already in the mDNS result
                 let manual_entries: Vec<PrinterEntry> = self
                     .printers
@@ -393,12 +419,17 @@ impl ImprintWindow {
                     .collect();
                 entries.extend(manual_entries);
 
+                let preserved_idx = prev_selected_uri
+                    .as_deref()
+                    .and_then(|uri| entries.iter().position(|e| e.discovered.uri == uri));
+
                 *self.printers.borrow_mut() = entries;
-                self.rebuild_sidebar();
+                self.rebuild_sidebar(preserved_idx);
             }
             Err(err) => {
                 if self.printers.borrow().is_empty() {
                     self.sidebar_stack.set_visible_child_name("empty");
+                    self.remove_button.set_visible(false);
                 }
                 self.print_pdf_button.set_visible(false);
                 self.test_print_button.set_visible(false);
@@ -409,7 +440,7 @@ impl ImprintWindow {
         }
     }
 
-    fn rebuild_sidebar(self: &Rc<Self>) {
+    fn rebuild_sidebar(self: &Rc<Self>, preferred_idx: Option<usize>) {
         while let Some(child) = self.printer_list.first_child() {
             self.printer_list.remove(&child);
         }
@@ -418,10 +449,13 @@ impl ImprintWindow {
         if printers.is_empty() {
             self.sidebar_stack.set_visible_child_name("empty");
             self.detail_stack.set_visible_child_name("placeholder");
+            self.detail_page.set_title("Printer Details");
             self.reprobe_button.set_visible(false);
+            self.remove_button.set_visible(false);
             self.print_pdf_button.set_visible(false);
             self.test_print_button.set_visible(false);
             *self.selected_index.borrow_mut() = None;
+            self.split_view.set_show_content(false);
             return;
         }
 
@@ -452,14 +486,31 @@ impl ImprintWindow {
                 .build();
             row.add_suffix(&proto_badge);
 
+            if p.is_manual {
+                let row_remove_btn = gtk::Button::builder()
+                    .icon_name("user-trash-symbolic")
+                    .tooltip_text("Remove printer")
+                    .valign(gtk::Align::Center)
+                    .css_classes(["flat"])
+                    .build();
+                let this = Rc::clone(self);
+                let uri_owned = p.uri.clone();
+                row_remove_btn.connect_clicked(move |_| {
+                    this.remove_manual_printer(&uri_owned);
+                });
+                row.add_suffix(&row_remove_btn);
+            }
+
             self.printer_list.append(&row);
         }
 
+        let count = printers.len();
         drop(printers);
         self.sidebar_stack.set_visible_child_name("list");
 
-        if let Some(first_row) = self.printer_list.row_at_index(0) {
-            self.printer_list.select_row(Some(&first_row));
+        let target_idx = preferred_idx.map(|i| i.min(count - 1)).unwrap_or(0);
+        if let Some(target_row) = self.printer_list.row_at_index(target_idx as i32) {
+            self.printer_list.select_row(Some(&target_row));
         }
     }
 
@@ -471,6 +522,10 @@ impl ImprintWindow {
         *self.selected_index.borrow_mut() = Some(idx);
         self.split_view.set_show_content(true);
         self.reprobe_button.set_visible(true);
+
+        let is_manual = self.printers.borrow()[idx].discovered.is_manual;
+        self.remove_button.set_visible(is_manual);
+        self.remove_button.set_sensitive(!*self.printing.borrow());
 
         let name = self.printers.borrow()[idx].discovered.name.clone();
         self.detail_page.set_title(&name);
@@ -516,20 +571,28 @@ impl ImprintWindow {
         glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
             Ok(result) => {
                 this.reprobe_button.set_sensitive(true);
+                let target_idx = this.printers.borrow().iter().position(|e| {
+                    e.discovered.uri == discovered.uri
+                        && e.discovered.is_manual == discovered.is_manual
+                });
                 match result {
                     Ok(details) => {
-                        if let Some(entry) = this.printers.borrow_mut().get_mut(idx) {
-                            entry.details = Some(details.clone());
-                        }
-                        if *this.selected_index.borrow() == Some(idx) {
-                            this.render_details(&discovered, &details);
+                        if let Some(current_idx) = target_idx {
+                            if let Some(entry) = this.printers.borrow_mut().get_mut(current_idx) {
+                                entry.details = Some(details.clone());
+                            }
+                            if *this.selected_index.borrow() == Some(current_idx) {
+                                this.render_details(&discovered, &details);
+                            }
                         }
                         if let Some(pending_path) = this.pending_pdf.borrow_mut().take() {
                             this.open_pdf_file(pending_path);
                         }
                     }
                     Err(err) => {
-                        if *this.selected_index.borrow() == Some(idx) {
+                        if let Some(current_idx) = target_idx
+                            && *this.selected_index.borrow() == Some(current_idx)
+                        {
                             this.print_pdf_button.set_visible(false);
                             this.test_print_button.set_visible(false);
                             this.error_page.set_title("Could Not Reach Printer");
@@ -591,6 +654,10 @@ impl ImprintWindow {
 
         overview_group.add(&info_row("Active IPP URI", &details.active_uri, true));
         overview_group.add(&info_row("Resolved IP Address", &details.resolved_ip, true));
+
+        if discovered.is_manual {
+            overview_group.add(&info_row("Connection Source", "Added manually", false));
+        }
 
         if let Some(fw) = details.firmware.as_deref() {
             overview_group.add(&info_row("Firmware", fw, true));
@@ -918,6 +985,7 @@ impl ImprintWindow {
         };
 
         *self.printing.borrow_mut() = true;
+        self.remove_button.set_sensitive(false);
         self.test_print_button.set_sensitive(false);
         self.test_print_content.set_label("Printing…");
 
@@ -983,6 +1051,7 @@ impl ImprintWindow {
 
     fn finish_test_print(&self) {
         *self.printing.borrow_mut() = false;
+        self.remove_button.set_sensitive(true);
         self.test_print_content.set_label("Test Print");
         let can_print = (*self.selected_index.borrow())
             .and_then(|i| self.printers.borrow().get(i)?.details.as_ref().map(cups::supports_driverless_raster))
@@ -1189,11 +1258,92 @@ impl ImprintWindow {
             }
         };
 
-        self.rebuild_sidebar();
         let target_idx = existing_idx.unwrap_or_else(|| self.printers.borrow().len().saturating_sub(1));
-        if let Some(row) = self.printer_list.row_at_index(target_idx as i32) {
-            self.printer_list.select_row(Some(&row));
+        self.rebuild_sidebar(Some(target_idx));
+    }
+
+    fn remove_manual_printer(self: &Rc<Self>, uri: &str) {
+        if *self.printing.borrow() {
+            let is_selected_target = (*self.selected_index.borrow())
+                .and_then(|idx| self.printers.borrow().get(idx).map(|e| e.discovered.uri == uri))
+                .unwrap_or(false);
+            if is_selected_target {
+                let toast = adw::Toast::new(
+                    "Wait for the current print job to finish before removing this printer.",
+                );
+                toast.set_timeout(3);
+                self.toast_overlay.add_toast(toast);
+                return;
+            }
         }
+
+        let removed = remove_manual_entry(&mut self.printers.borrow_mut(), uri);
+        let Some((removed_idx, removed_entry)) = removed else {
+            return;
+        };
+
+        let prev_selected = *self.selected_index.borrow();
+        let new_len = self.printers.borrow().len();
+        let next_sel = next_selection_after_removal(prev_selected, removed_idx, new_len);
+        self.rebuild_sidebar(next_sel);
+
+        let toast = adw::Toast::builder()
+            .title(format!("Removed {}", removed_entry.discovered.name))
+            .timeout(5)
+            .button_label("Undo")
+            .build();
+
+        let undo_state = Rc::new(RefCell::new(Some((removed_idx, removed_entry))));
+        let this = Rc::clone(self);
+        toast.connect_button_clicked(move |_| {
+            let Some((orig_idx, entry)) = undo_state.borrow_mut().take() else {
+                return;
+            };
+            let restored_idx =
+                restore_manual_entry(&mut this.printers.borrow_mut(), orig_idx, entry);
+            this.rebuild_sidebar(Some(restored_idx));
+        });
+
+        self.toast_overlay.add_toast(toast);
+    }
+}
+
+fn remove_manual_entry(printers: &mut Vec<PrinterEntry>, uri: &str) -> Option<(usize, PrinterEntry)> {
+    let pos = printers
+        .iter()
+        .position(|entry| entry.discovered.is_manual && entry.discovered.uri == uri)?;
+    Some((pos, printers.remove(pos)))
+}
+
+fn restore_manual_entry(
+    printers: &mut Vec<PrinterEntry>,
+    index: usize,
+    entry: PrinterEntry,
+) -> usize {
+    if let Some(existing) = printers.iter().position(|e| {
+        e.discovered.uri == entry.discovered.uri
+            || (e.discovered.uuid.is_some() && e.discovered.uuid == entry.discovered.uuid)
+    }) {
+        return existing;
+    }
+    let insert_at = index.min(printers.len());
+    printers.insert(insert_at, entry);
+    insert_at
+}
+
+fn next_selection_after_removal(
+    selected: Option<usize>,
+    removed_idx: usize,
+    new_len: usize,
+) -> Option<usize> {
+    if new_len == 0 {
+        return None;
+    }
+    match selected {
+        Some(sel) if sel == removed_idx => Some(removed_idx.min(new_len - 1)),
+        Some(sel) if sel > removed_idx => Some(sel - 1),
+        Some(sel) => Some(sel),
+        None => None,
     }
 }
 
@@ -1315,5 +1465,92 @@ pub fn install_css() {
             &provider,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mock_entry(name: &str, uri: &str, is_manual: bool, uuid: Option<&str>) -> PrinterEntry {
+        PrinterEntry {
+            discovered: DiscoveredPrinter {
+                name: name.to_string(),
+                uri: uri.to_string(),
+                fallback_uri: None,
+                host: "192.168.1.10".to_string(),
+                port: 631,
+                resource: "/ipp/print".to_string(),
+                make_and_model: Some(name.to_string()),
+                uuid: uuid.map(str::to_string),
+                location: None,
+                admin_url: None,
+                pdl: None,
+                supports_color: true,
+                supports_duplex: true,
+                is_ipps: uri.starts_with("ipps://"),
+                is_manual,
+            },
+            details: None,
+        }
+    }
+
+    #[test]
+    fn test_remove_manual_entry_only_removes_manual() {
+        let mut list = vec![
+            mock_entry("Discovered", "ipps://192.168.1.10:631/ipp/print", false, Some("u1")),
+            mock_entry("Manual A", "ipps://192.168.1.20:631/ipp/print", true, Some("u2")),
+            mock_entry("Manual B", "ipp://192.168.1.30:631/ipp/print", true, None),
+        ];
+
+        assert!(remove_manual_entry(&mut list, "ipps://192.168.1.10:631/ipp/print").is_none());
+        assert_eq!(list.len(), 3);
+
+        let removed = remove_manual_entry(&mut list, "ipps://192.168.1.20:631/ipp/print")
+            .expect("manual printer should be removed");
+        assert_eq!(removed.0, 1);
+        assert_eq!(removed.1.discovered.name, "Manual A");
+        assert_eq!(list.len(), 2);
+
+        assert!(remove_manual_entry(&mut list, "ipps://192.168.1.20:631/ipp/print").is_none());
+    }
+
+    #[test]
+    fn test_restore_manual_entry_restores_index_and_deduplicates() {
+        let mut list = vec![
+            mock_entry("Discovered", "ipps://192.168.1.10:631/ipp/print", false, Some("u1")),
+            mock_entry("Manual B", "ipp://192.168.1.30:631/ipp/print", true, Some("u3")),
+        ];
+        let manual_a = mock_entry("Manual A", "ipps://192.168.1.20:631/ipp/print", true, Some("u2"));
+
+        let restored_idx = restore_manual_entry(&mut list, 1, manual_a.clone());
+        assert_eq!(restored_idx, 1);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[1].discovered.name, "Manual A");
+
+        // Duplicate by URI returns existing index without inserting
+        let dup_uri_idx = restore_manual_entry(&mut list, 0, manual_a);
+        assert_eq!(dup_uri_idx, 1);
+        assert_eq!(list.len(), 3);
+
+        // Duplicate by UUID returns existing index without inserting
+        let dup_uuid = mock_entry("Other", "ipp://192.168.1.99:631/ipp/print", true, Some("u3"));
+        assert_eq!(restore_manual_entry(&mut list, 0, dup_uuid), 2);
+        assert_eq!(list.len(), 3);
+
+        // Out-of-bounds index clamps cleanly to list.len()
+        let manual_c = mock_entry("Manual C", "ipp://192.168.1.40:631/ipp/print", true, None);
+        assert_eq!(restore_manual_entry(&mut list, 99, manual_c), 3);
+        assert_eq!(list.len(), 4);
+    }
+
+    #[test]
+    fn test_next_selection_after_removal_handles_all_positions() {
+        assert_eq!(next_selection_after_removal(Some(0), 0, 0), None);
+        assert_eq!(next_selection_after_removal(Some(1), 1, 2), Some(1));
+        assert_eq!(next_selection_after_removal(Some(2), 2, 2), Some(1));
+        assert_eq!(next_selection_after_removal(Some(2), 0, 2), Some(1));
+        assert_eq!(next_selection_after_removal(Some(0), 2, 2), Some(0));
+        assert_eq!(next_selection_after_removal(None, 0, 2), None);
     }
 }

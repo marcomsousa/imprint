@@ -141,6 +141,7 @@ fn run_cli_test_print(
     dry_run: bool,
     save_png: Option<&std::path::Path>,
 ) -> std::process::ExitCode {
+    let dry_run = dry_run || test_page::is_env_dry_run();
     println!("Imprint CLI (libcups {})", cups::cups_version());
     let Some(target) = target else {
         eprintln!("Usage: imprint --test-print <ip-or-uri> [--dry-run] [--save-png <path>]");

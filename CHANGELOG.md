@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-12
+
+### Added
+- GPG-signed Flatpak OSTree repository (`imprint.flatpakref`, `imprint.flatpakrepo`, and static deltas) published automatically to GitHub Pages (`https://www.gaap.dev/imprint/`), enabling native automatic updates via `flatpak update`, GNOME Software, and KDE Discover.
+- GitHub Release & total downloads badges in `README.md`.
+
 ## [0.2.1] - 2026-12-12
 
 ### Added
@@ -36,7 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Headless CLI verification modes**: `--discover-cli` and `--probe <uri>`.
 - Local offline Flatpak development manifest (`io.github.marcomsousa.Imprint.yml`) and deterministic Cargo vendor source generator (`build-aux/gen-cargo-sources.py`).
 
-[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/marcomsousa/imprint/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/marcomsousa/imprint/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/marcomsousa/imprint/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/marcomsousa/imprint/releases/tag/v0.1.0

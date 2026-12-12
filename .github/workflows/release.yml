@@ -7,10 +7,16 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build Flatpak Bundle & Publish Release
+  build-and-release:
+    name: Build Signed Flatpak Repo & Publish Release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -51,38 +57,138 @@ jobs:
           assert m, f"Missing ## [{ver}] section in CHANGELOG.md"
           notes = re.sub(r"\n\[[^\]]+\]: https://.*$", "", m.group(1), flags=re.MULTILINE).strip()
           install_note = (
-              "\n\n### Direct Flatpak Install\n\n"
+              "\n\n### Install & Automatic Updates (Flatpak Repo)\n\n"
+              "```bash\n"
+              "flatpak install --user https://www.gaap.dev/imprint/imprint.flatpakref\n"
+              "flatpak run io.github.marcomsousa.Imprint\n"
+              "```\n\n"
+              "Once installed via `.flatpakref`, updates arrive automatically with `flatpak update`, GNOME Software, or KDE Discover.\n\n"
+              "### Offline / Direct Bundle Fallback\n\n"
               "```bash\n"
               f"flatpak install --user https://github.com/marcomsousa/imprint/releases/download/{tag}/imprint-x86_64.flatpak\n"
-              "flatpak run io.github.marcomsousa.Imprint\n"
               "```\n"
           )
           Path("/tmp/release-notes.md").write_text(notes + install_note, encoding="utf-8")
           print(f"Extracted release notes for {tag} ({len(notes)} chars)")
           PY
 
-      - name: Install Flatpak and flatpak-builder
+      - name: Install Flatpak, flatpak-builder, and GnuPG
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder
+          sudo apt-get install -y flatpak flatpak-builder gnupg
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
-      - name: Build Flatpak OSTree repo and single-file bundle
+      - name: Build GPG-signed Flatpak OSTree repo, pages site, and bundle
+        env:
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+          FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+          TAG: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
+          GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+
+          printf '%s\n' "$FLATPAK_GPG_PRIVATE_KEY" | gpg --homedir "$GNUPGHOME" --batch --import
+          KEY_ID="${FLATPAK_GPG_KEY_ID}"
+          PUBKEY_B64="$(gpg --homedir "$GNUPGHOME" --export "$KEY_ID" | base64 -w 0)"
+
+          mkdir -p pages
           flatpak-builder --user --disable-rofiles-fuse --force-clean \
-            --install-deps-from=flathub --repo=repo \
-            builddir io.github.marcomsousa.Imprint.yml
-          flatpak build-bundle repo imprint-x86_64.flatpak io.github.marcomsousa.Imprint \
+            --default-branch=stable --install-deps-from=flathub \
+            --gpg-sign="$KEY_ID" --gpg-homedir="$GNUPGHOME" \
+            --repo=pages/repo builddir io.github.marcomsousa.Imprint.yml
+
+          flatpak build-update-repo \
+            --gpg-sign="$KEY_ID" --gpg-homedir="$GNUPGHOME" \
+            --generate-static-deltas \
+            --title="Imprint Flatpak Repository" \
+            --comment="Direct driverless IPP printing via libcups 3.0" \
+            --homepage="https://github.com/marcomsousa/imprint" \
+            --default-branch=stable \
+            pages/repo
+
+          flatpak build-bundle pages/repo imprint-x86_64.flatpak io.github.marcomsousa.Imprint stable \
             --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
           sha256sum imprint-x86_64.flatpak > imprint-x86_64.flatpak.sha256
-          ls -lh imprint-x86_64.flatpak imprint-x86_64.flatpak.sha256
 
-      - name: Smoke-test Flatpak bundle
+          touch pages/.nojekyll
+
+          cat > pages/imprint.flatpakref <<EOF
+          [Flatpak Ref]
+          Title=Imprint
+          Name=io.github.marcomsousa.Imprint
+          Branch=stable
+          Url=https://www.gaap.dev/imprint/repo/
+          SuggestRemoteName=imprint
+          RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
+          IsRuntime=false
+          GPGKey=${PUBKEY_B64}
+          EOF
+
+          cat > pages/imprint.flatpakrepo <<EOF
+          [Flatpak Repo]
+          Title=Imprint
+          Comment=Direct driverless IPP network printing powered by libcups 3.0
+          Url=https://www.gaap.dev/imprint/repo/
+          Homepage=https://github.com/marcomsousa/imprint
+          Icon=https://raw.githubusercontent.com/marcomsousa/imprint/main/data/icons/hicolor/scalable/apps/io.github.marcomsousa.Imprint.svg
+          GPGKey=${PUBKEY_B64}
+          EOF
+
+          cat > pages/index.html <<EOF
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Imprint Flatpak Repository</title>
+            <style>
+              body { font-family: system-ui, sans-serif; max-width: 720px; margin: 3rem auto; padding: 0 1.25rem; line-height: 1.6; color: #1f2328; }
+              code, pre { background: #f6f8fa; border-radius: 6px; font-family: ui-monospace, monospace; }
+              pre { padding: 1rem; overflow-x: auto; }
+              .btn { display: inline-block; background: #1c71d8; color: #fff; padding: 0.65rem 1.1rem; border-radius: 8px; text-decoration: none; font-weight: 600; }
+            </style>
+          </head>
+          <body>
+            <h1>Imprint Flatpak Repository</h1>
+            <p>Latest release: <strong>${TAG}</strong> &mdash; Direct driverless IPP/IPPS printing powered by <code>libcups 3.0</code>.</p>
+            <p><a class="btn" href="imprint.flatpakref">Install Imprint (.flatpakref)</a></p>
+            <h2>Command-Line Installation</h2>
+            <pre>flatpak install --user https://www.gaap.dev/imprint/imprint.flatpakref
+          flatpak run io.github.marcomsousa.Imprint</pre>
+            <p>Updates are delivered automatically via <code>flatpak update</code>, GNOME Software, and KDE Discover.</p>
+            <p><a href="https://github.com/marcomsousa/imprint">View source &amp; releases on GitHub</a></p>
+          </body>
+          </html>
+          EOF
+
+      - name: Smoke-test GPG-signed OSTree repo via local HTTP server
         run: |
-          flatpak install --user -y --noninteractive ./imprint-x86_64.flatpak
-          flatpak info --user io.github.marcomsousa.Imprint
+          set -euo pipefail
+          python3 -m http.server 18080 --bind 127.0.0.1 --directory pages >/tmp/http.log 2>&1 &
+          HTTP_PID=$!
+          trap 'kill "$HTTP_PID" 2>/dev/null || true' EXIT
+
+          for _ in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18080/repo/summary >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.25
+          done
+
+          sed 's|https://www.gaap.dev/imprint/repo/|http://127.0.0.1:18080/repo/|g' \
+            pages/imprint.flatpakref > /tmp/smoke.flatpakref
+
+          flatpak install --user -y --noninteractive /tmp/smoke.flatpakref
+          flatpak info --user io.github.marcomsousa.Imprint//stable
           flatpak run io.github.marcomsousa.Imprint --test-print 2>&1 | grep -q "Usage: imprint --test-print"
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
 
       - name: Create or update GitHub Release with Flatpak bundle
         env:
@@ -96,3 +202,15 @@ jobs:
             gh release create "$TAG" imprint-x86_64.flatpak imprint-x86_64.flatpak.sha256 \
               --title "Imprint $TAG" --notes-file /tmp/release-notes.md
           fi
+
+  deploy-pages:
+    name: Deploy GitHub Pages Flatpak Repository
+    needs: build-and-release
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

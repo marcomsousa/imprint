@@ -1,5 +1,8 @@
 # Imprint
 
+[![Latest Release](https://img.shields.io/github/v/release/marcomsousa/imprint)](https://github.com/marcomsousa/imprint/releases/latest)
+[![GitHub Downloads](https://img.shields.io/github/downloads/marcomsousa/imprint/total)](https://github.com/marcomsousa/imprint/releases)
+
 Modern GTK4 + Libadwaita desktop application for direct, driverless IPP/IPPS network printer discovery and printing, powered by **libcups 3.0.5** and **Rust (`gtk4-rs`)**.
 
 ## Features
@@ -12,9 +15,16 @@ Modern GTK4 + Libadwaita desktop application for direct, driverless IPP/IPPS net
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 
-## Installing Directly from GitHub Releases (Flatpak)
+## Installing via Flatpak (Automatic Updates)
 
-Install and run the latest prebuilt `x86_64` Flatpak bundle directly from GitHub Releases without cloning or building the repository:
+Install once from the GPG-signed GitHub Pages Flatpak repository — updates arrive automatically via `flatpak update`, GNOME Software, or KDE Discover without cloning or building:
+
+```bash
+flatpak install --user https://www.gaap.dev/imprint/imprint.flatpakref
+flatpak run io.github.marcomsousa.Imprint
+```
+
+Alternatively, for offline/manual installs, download the single-file bundle from [GitHub Releases](https://github.com/marcomsousa/imprint/releases/latest):
 
 ```bash
 flatpak install --user https://github.com/marcomsousa/imprint/releases/latest/download/imprint-x86_64.flatpak

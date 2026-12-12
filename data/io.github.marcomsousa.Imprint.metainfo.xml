@@ -38,6 +38,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.2.2" date="2026-12-12">
+      <description>
+        <p>Added GPG-signed Flatpak OSTree repository hosting on GitHub Pages (imprint.flatpakref and imprint.flatpakrepo) with static deltas for automatic updates via flatpak update, GNOME Software, and KDE Discover.</p>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-12">
       <description>
         <p>Automated single-file imprint-x86_64.flatpak release bundles with SHA256 checksums for direct installation from GitHub Releases.</p>

@@ -43,9 +43,9 @@ Run CLI network discovery, probing, or dry-run test print inside the sandbox:
 
 ```bash
 flatpak run io.github.marcomsousa.Imprint --discover-cli
-flatpak run io.github.marcomsousa.Imprint --probe 192.168.15.161
-flatpak run io.github.marcomsousa.Imprint --test-print 192.168.15.161 --dry-run
-flatpak run io.github.marcomsousa.Imprint --print-pdf 192.168.15.161 /path/to/document.pdf --dry-run
+flatpak run io.github.marcomsousa.Imprint --probe 192.168.1.50
+flatpak run io.github.marcomsousa.Imprint --test-print 192.168.1.50 --dry-run
+flatpak run io.github.marcomsousa.Imprint --print-pdf 192.168.1.50 /path/to/document.pdf --dry-run
 ```
 
 ## License

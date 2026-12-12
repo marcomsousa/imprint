@@ -1021,8 +1021,9 @@ int imprint_probe_printer(
     ipp_attribute_t *copies_attr = ippFindAttribute(resp, "copies-supported", IPP_TAG_RANGE);
     int copies_max = 99;
     if (copies_attr && ippGetCount(copies_attr) > 0) {
-        int lower = 1;
-        int upper = ippGetRange(copies_attr, 0, &lower);
+        int upper = 1;
+        int lower = ippGetRange(copies_attr, 0, &upper);
+        (void)lower;
         if (upper >= 1) {
             copies_max = upper;
         }

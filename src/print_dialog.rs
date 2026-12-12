@@ -39,12 +39,19 @@ struct PrintDialogState {
     render_gen: Cell<u64>,
     printing: Cell<bool>,
     rebuilding_options: Cell<bool>,
+    drag_start_h: Cell<f64>,
+    drag_start_v: Cell<f64>,
+    dragging: Cell<bool>,
 
     dialog: adw::Dialog,
     parent_window: adw::ApplicationWindow,
     toast_overlay: adw::ToastOverlay,
     print_btn: gtk::Button,
     cancel_btn: gtk::Button,
+    preview_scroll: gtk::ScrolledWindow,
+    preview_viewport: gtk::Viewport,
+    canvas_box: gtk::Box,
+    aspect_frame: gtk::AspectFrame,
     picture: gtk::Picture,
     sheet_frame: gtk::Box,
     preview_spinner: adw::Spinner,
@@ -122,25 +129,55 @@ pub fn show_print_dialog(
     header.pack_end(&print_btn);
 
     // Left Pane: Live Preview
-    let sheet_frame = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .css_classes(["preview-sheet"])
-        .build();
     let picture = gtk::Picture::builder()
         .can_shrink(true)
-        .content_fit(gtk::ContentFit::Contain)
+        .content_fit(gtk::ContentFit::Fill)
         .hexpand(true)
         .vexpand(true)
         .build();
+    let sheet_frame = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .hexpand(true)
+        .vexpand(true)
+        .css_classes(["preview-sheet"])
+        .build();
     sheet_frame.append(&picture);
+
+    let aspect_frame = gtk::AspectFrame::builder()
+        .xalign(0.5)
+        .yalign(0.5)
+        .ratio(210.0 / 297.0)
+        .obey_child(false)
+        .hexpand(true)
+        .vexpand(true)
+        .child(&sheet_frame)
+        .build();
+
+    let canvas_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .halign(gtk::Align::Fill)
+        .valign(gtk::Align::Fill)
+        .hexpand(true)
+        .vexpand(true)
+        .margin_top(20)
+        .margin_bottom(20)
+        .margin_start(20)
+        .margin_end(20)
+        .build();
+    canvas_box.append(&aspect_frame);
+
+    let preview_viewport = gtk::Viewport::builder()
+        .scroll_to_focus(false)
+        .child(&canvas_box)
+        .build();
 
     let preview_scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Never)
         .css_classes(["preview-canvas"])
-        .child(&sheet_frame)
+        .child(&preview_viewport)
         .build();
 
     let preview_spinner = adw::Spinner::new();
@@ -175,8 +212,10 @@ pub fn show_print_dialog(
         .tooltip_text("Zoom out")
         .build();
     let zoom_fit_btn = gtk::Button::builder()
-        .icon_name("zoom-fit-best-symbolic")
-        .tooltip_text("Fit page to window")
+        .label("Fit")
+        .tooltip_text("Reset zoom (Fit to page)")
+        .width_request(56)
+        .css_classes(["numeric"])
         .build();
     let zoom_in_btn = gtk::Button::builder()
         .icon_name("zoom-in-symbolic")
@@ -303,11 +342,18 @@ pub fn show_print_dialog(
         render_gen: Cell::new(0),
         printing: Cell::new(false),
         rebuilding_options: Cell::new(false),
+        drag_start_h: Cell::new(0.0),
+        drag_start_v: Cell::new(0.0),
+        dragging: Cell::new(false),
         dialog: dialog.clone(),
         parent_window: parent.clone(),
         toast_overlay: toast_overlay.clone(),
         print_btn,
         cancel_btn,
+        preview_scroll,
+        preview_viewport,
+        canvas_box,
+        aspect_frame,
         picture,
         sheet_frame,
         preview_spinner,
@@ -376,7 +422,7 @@ fn wire_dialog_controls(state: &Rc<PrintDialogState>) {
     let st = Rc::clone(state);
     state.zoom_in_btn.connect_clicked(move |_| {
         let next = match st.zoom.get() {
-            ZoomState::Fit => 1.0,
+            ZoomState::Fit => 1.25,
             ZoomState::Scale(z) => (z + 0.25).min(2.5),
         };
         st.zoom.set(ZoomState::Scale(next));
@@ -387,11 +433,63 @@ fn wire_dialog_controls(state: &Rc<PrintDialogState>) {
     state.zoom_out_btn.connect_clicked(move |_| {
         let next = match st.zoom.get() {
             ZoomState::Fit => 0.75,
-            ZoomState::Scale(z) => (z - 0.25).max(0.4),
+            ZoomState::Scale(z) => (z - 0.25).max(0.5),
         };
         st.zoom.set(ZoomState::Scale(next));
         apply_zoom(&st);
     });
+
+    let drag = gtk::GestureDrag::builder().button(1).build();
+    let st = Rc::clone(state);
+    drag.connect_drag_begin(move |_, _, _| {
+        let hadj = st.preview_scroll.hadjustment();
+        let vadj = st.preview_scroll.vadjustment();
+        let can_pan = hadj.upper() > hadj.page_size() + 1.0 || vadj.upper() > vadj.page_size() + 1.0;
+        if can_pan {
+            st.drag_start_h.set(hadj.value());
+            st.drag_start_v.set(vadj.value());
+            st.dragging.set(true);
+            st.preview_viewport.set_cursor_from_name(Some("grabbing"));
+        } else {
+            st.dragging.set(false);
+        }
+    });
+
+    let st = Rc::clone(state);
+    drag.connect_drag_update(move |_, offset_x, offset_y| {
+        if !st.dragging.get() {
+            return;
+        }
+        let hadj = st.preview_scroll.hadjustment();
+        let vadj = st.preview_scroll.vadjustment();
+        let new_h = clamp_pan_offset(
+            st.drag_start_h.get(),
+            offset_x,
+            hadj.lower(),
+            hadj.upper(),
+            hadj.page_size(),
+        );
+        let new_v = clamp_pan_offset(
+            st.drag_start_v.get(),
+            offset_y,
+            vadj.lower(),
+            vadj.upper(),
+            vadj.page_size(),
+        );
+        hadj.set_value(new_h);
+        vadj.set_value(new_v);
+    });
+
+    let st = Rc::clone(state);
+    drag.connect_drag_end(move |_, _, _| {
+        st.dragging.set(false);
+        let cursor = match st.zoom.get() {
+            ZoomState::Scale(_) => Some("grab"),
+            ZoomState::Fit => None,
+        };
+        st.preview_viewport.set_cursor_from_name(cursor);
+    });
+    state.preview_viewport.add_controller(drag);
 
     let st = Rc::clone(state);
     state.print_btn.connect_clicked(move |_| {
@@ -467,7 +565,7 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
                 let prev_scale = st.options.borrow().scaling;
                 let mut next_opts = PrintJobOptions::from_printer_details(&st.printers[new_idx].details);
                 next_opts.page_range = prev_range;
-                next_opts.copies = prev_copies.min(st.printers[new_idx].details.copies_max.max(1));
+                next_opts.copies = prev_copies.min(effective_max_copies(&st.printers[new_idx].details));
                 next_opts.orientation = prev_orient;
                 next_opts.scaling = prev_scale;
                 *st.options.borrow_mut() = next_opts;
@@ -493,8 +591,8 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
     // 2. Job Settings (Copies & Page Range)
     let job_group = adw::PreferencesGroup::builder().title("Job").build();
 
-    let max_copies = details.copies_max.clamp(1, 999) as f64;
-    let adj = gtk::Adjustment::new(opts.copies.max(1) as f64, 1.0, max_copies, 1.0, 5.0, 0.0);
+    let max_copies = effective_max_copies(details) as f64;
+    let adj = gtk::Adjustment::new(opts.copies.clamp(1, max_copies as i32) as f64, 1.0, max_copies, 1.0, 5.0, 0.0);
     let copies_row = adw::SpinRow::builder()
         .title("Copies")
         .adjustment(&adj)
@@ -857,31 +955,53 @@ fn update_nav_and_summary(state: &Rc<PrintDialogState>) {
 }
 
 fn apply_zoom(state: &Rc<PrintDialogState>) {
+    let (base_w, base_h) = state
+        .picture
+        .paintable()
+        .map(|p| (p.intrinsic_width(), p.intrinsic_height()))
+        .filter(|&(w, h)| w > 0 && h > 0)
+        .unwrap_or((905, 1280));
+    let ratio = (base_w as f32 / base_h as f32).clamp(0.2, 5.0);
+    state.aspect_frame.set_ratio(ratio);
+
     match state.zoom.get() {
         ZoomState::Fit => {
-            state.picture.set_content_fit(gtk::ContentFit::Contain);
-            state.picture.set_can_shrink(true);
-            state.picture.set_size_request(-1, -1);
-            state.sheet_frame.set_halign(gtk::Align::Center);
-            state.sheet_frame.set_valign(gtk::Align::Center);
+            state
+                .preview_scroll
+                .set_policy(gtk::PolicyType::Never, gtk::PolicyType::Never);
+            state.canvas_box.set_halign(gtk::Align::Fill);
+            state.canvas_box.set_valign(gtk::Align::Fill);
+            state.aspect_frame.set_obey_child(false);
+            state.aspect_frame.set_hexpand(true);
+            state.aspect_frame.set_vexpand(true);
             state.sheet_frame.set_hexpand(true);
             state.sheet_frame.set_vexpand(true);
+            state.picture.set_content_fit(gtk::ContentFit::Fill);
+            state.picture.set_can_shrink(true);
+            state.picture.set_size_request(-1, -1);
+            state.zoom_fit_btn.set_label("Fit");
+            state.preview_viewport.set_cursor_from_name(None);
         }
         ZoomState::Scale(factor) => {
-            state.picture.set_content_fit(gtk::ContentFit::Fill);
-            state.picture.set_can_shrink(false);
-            let (base_w, base_h) = state
-                .picture
-                .paintable()
-                .map(|p| (p.intrinsic_width(), p.intrinsic_height()))
-                .filter(|&(w, h)| w > 0 && h > 0)
-                .unwrap_or((620, 877));
-            state.picture.set_size_request(
-                ((base_w as f64) * factor * 0.72).round() as i32,
-                ((base_h as f64) * factor * 0.72).round() as i32,
-            );
+            state
+                .preview_scroll
+                .set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+            state.canvas_box.set_halign(gtk::Align::Center);
+            state.canvas_box.set_valign(gtk::Align::Center);
+            state.aspect_frame.set_obey_child(true);
+            state.aspect_frame.set_hexpand(false);
+            state.aspect_frame.set_vexpand(false);
             state.sheet_frame.set_hexpand(false);
             state.sheet_frame.set_vexpand(false);
+            state.picture.set_content_fit(gtk::ContentFit::Fill);
+            state.picture.set_can_shrink(false);
+            let scaled_w = ((base_w as f64) * factor * 0.6).round().max(100.0) as i32;
+            let scaled_h = ((base_h as f64) * factor * 0.6).round().max(100.0) as i32;
+            state.picture.set_size_request(scaled_w, scaled_h);
+            state
+                .zoom_fit_btn
+                .set_label(&format!("{}%", (factor * 100.0).round() as i32));
+            state.preview_viewport.set_cursor_from_name(Some("grab"));
         }
     }
 }
@@ -907,7 +1027,7 @@ fn schedule_preview_render(state: &Rc<PrintDialogState>) {
     std::thread::spawn(move || {
         let res = {
             let guard = doc.lock().unwrap();
-            guard.render_preview_page(page_index, sheet_w, sheet_h, 960, &opts)
+            guard.render_preview_page(page_index, sheet_w, sheet_h, 1280, &opts)
         };
         let _ = tx.send(res);
     });
@@ -1066,4 +1186,99 @@ fn show_error_dialog(parent: &adw::ApplicationWindow, heading: &str, body: &str)
     err_dialog.set_default_response(Some("close"));
     err_dialog.set_close_response("close");
     err_dialog.present(Some(parent));
+}
+
+fn effective_max_copies(details: &PrinterDetails) -> i32 {
+    if details.copies_max > 1 {
+        details.copies_max.clamp(1, 999)
+    } else if cups::supports_driverless_raster(details) {
+        99
+    } else {
+        1
+    }
+}
+
+fn clamp_pan_offset(
+    start: f64,
+    drag_offset: f64,
+    lower: f64,
+    upper: f64,
+    page_size: f64,
+) -> f64 {
+    let max_val = (upper - page_size).max(lower);
+    (start - drag_offset).clamp(lower, max_val)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cups::PrinterState;
+
+    fn sample_printer_details(copies_max: i32, formats: Option<&str>) -> PrinterDetails {
+        PrinterDetails {
+            active_uri: "ipps://192.168.15.161:631/ipp/print".to_string(),
+            resolved_ip: "192.168.15.161".to_string(),
+            name: Some("Mock".to_string()),
+            make_and_model: Some("Mock".to_string()),
+            info: None,
+            location: None,
+            uuid: None,
+            firmware: None,
+            supply_info_uri: None,
+            more_info_uri: None,
+            state: PrinterState::Idle,
+            state_reasons: None,
+            color_mode_default: None,
+            document_formats: formats.map(str::to_string),
+            pwg_resolutions: None,
+            printer_resolutions: None,
+            urf_supported: None,
+            color_modes: None,
+            sides_supported: None,
+            sides_default: None,
+            print_qualities: None,
+            print_quality_default: None,
+            media_types: None,
+            media_type_default: None,
+            media_supported: None,
+            media_ready: None,
+            media_default: None,
+            pwg_raster_types: None,
+            copies_max,
+            supports_create_job: true,
+            markers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn test_effective_max_copies() {
+        assert_eq!(
+            effective_max_copies(&sample_printer_details(99, Some("image/pwg-raster"))),
+            99
+        );
+        assert_eq!(
+            effective_max_copies(&sample_printer_details(5000, Some("application/pdf"))),
+            999
+        );
+        assert_eq!(
+            effective_max_copies(&sample_printer_details(1, Some("image/urf"))),
+            99
+        );
+        assert_eq!(
+            effective_max_copies(&sample_printer_details(1, Some("application/pdf"))),
+            1
+        );
+    }
+
+    #[test]
+    fn test_clamp_pan_offset() {
+        // Mid-range drag: dragging right (positive offset) moves scroll left
+        assert_eq!(clamp_pan_offset(200.0, 40.0, 0.0, 800.0, 500.0), 160.0);
+        // Dragging past top/left clamps at lower bound (0.0)
+        assert_eq!(clamp_pan_offset(30.0, 100.0, 0.0, 800.0, 500.0), 0.0);
+        // Dragging past bottom/right clamps at upper - page_size (300.0)
+        assert_eq!(clamp_pan_offset(200.0, -250.0, 0.0, 800.0, 500.0), 300.0);
+        // Non-scrollable viewport always clamps at lower bound
+        assert_eq!(clamp_pan_offset(0.0, -50.0, 0.0, 400.0, 500.0), 0.0);
+    }
 }

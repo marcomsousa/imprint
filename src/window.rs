@@ -1448,7 +1448,6 @@ pub fn install_css() {
         }
         .preview-canvas {
             background-color: alpha(@window_fg_color, 0.05);
-            padding: 20px;
         }
         .preview-sheet {
             background-color: #ffffff;

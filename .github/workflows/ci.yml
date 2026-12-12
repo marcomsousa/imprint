@@ -40,7 +40,7 @@ jobs:
 
       - name: Cache libcups 3.0.5
         id: cache-libcups
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /opt/libcups-3.0.5
           key: libcups-3.0.5-fedora-v1
@@ -64,7 +64,7 @@ jobs:
           rm -rf /tmp/libcups-3.0.5 /tmp/libcups-3.0.5.tar.gz
 
       - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry

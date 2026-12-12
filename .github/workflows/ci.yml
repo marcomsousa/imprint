@@ -36,7 +36,7 @@ jobs:
             appstream desktop-file-utils curl tar gzip git file python3
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Cache libcups 3.0.5
         id: cache-libcups
@@ -102,7 +102,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Verify cargo-sources.json matches Cargo.lock
         run: |

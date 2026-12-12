@@ -356,7 +356,7 @@ pub fn discover_printers(timeout_ms: i32) -> Result<Vec<DiscoveredPrinter>, Cups
                 uri,
                 fallback_uri: unsafe { ptr_to_opt_string(item.fallback_uri) },
                 host,
-                port: item.port as i32,
+                port: item.port,
                 resource: unsafe { ptr_to_opt_string(item.resource) }.unwrap_or_else(|| "/ipp/print".to_string()),
                 make_and_model: unsafe { ptr_to_opt_string(item.make_and_model) },
                 uuid: unsafe { ptr_to_opt_string(item.uuid) },
@@ -372,7 +372,7 @@ pub fn discover_printers(timeout_ms: i32) -> Result<Vec<DiscoveredPrinter>, Cups
     }
 
     unsafe { imprint_free_discovered_list(&mut raw_list) };
-    printers.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    printers.sort_by_key(|a| a.name.to_lowercase());
     Ok(printers)
 }
 
@@ -427,9 +427,9 @@ pub fn probe_printer(
                 name: unsafe { ptr_to_opt_string(m.name) }.unwrap_or_else(|| "Supply".to_string()),
                 color: unsafe { ptr_to_opt_string(m.color) }.unwrap_or_else(|| "#77767b".to_string()),
                 marker_type: unsafe { ptr_to_opt_string(m.marker_type) }.unwrap_or_else(|| "unknown".to_string()),
-                level: m.level as i32,
-                low_level: m.low_level as i32,
-                high_level: m.high_level as i32,
+                level: m.level,
+                low_level: m.low_level,
+                high_level: m.high_level,
             });
         }
     }

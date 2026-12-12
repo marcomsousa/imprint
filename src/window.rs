@@ -737,7 +737,7 @@ impl ImprintWindow {
 
         let dialog = adw::AlertDialog::builder()
             .heading("Print Test Page?")
-            .body(&format!(
+            .body(format!(
                 "Send a single-page driverless IPP diagnostic sheet to {printer_name} ({active_uri})?"
             ))
             .build();
@@ -1115,7 +1115,7 @@ pub fn show_about_dialog(parent: &adw::ApplicationWindow) {
         .website("https://github.com/marcomsousa/imprint")
         .issue_url("https://github.com/marcomsousa/imprint/issues")
         .license_type(gtk::License::Gpl30)
-        .comments(&format!(
+        .comments(format!(
             "Direct IPP network printer discovery and printing powered by libcups {ver}."
         ))
         .build();

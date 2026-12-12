@@ -631,7 +631,13 @@ mod tests {
         let page = render_test_page(&cfg, Some(&details), "Mock Color").unwrap();
         assert_eq!(page.width, 2480);
         assert_eq!(page.height, 3507);
-        assert!(page.data.chunks_exact(4).any(|px| px[0] != 0xff || px[1] != 0xff || px[2] != 0xff));
+        assert!(
+            page.data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[0] != 0xff || px[1] != 0xff || px[2] != 0xff)
+        );
 
         let encoded =
             cups::encode_raster_page(&cfg, &page.data, page.stride, page.width, page.height)

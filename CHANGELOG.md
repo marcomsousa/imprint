@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-12
+
+### Changed
+- Attached `imprint.flatpakref` directly to GitHub Releases (`https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref`) while keeping the GPG-signed OSTree repository hosted on GitHub Pages for automatic updates and unified release download tracking.
+
+### Removed
+- Removed the redundant standalone `imprint-x86_64.flatpak` bundle (and `.sha256`) and the separate GitHub Pages `imprint.flatpakref` install path from the release workflow and `README.md`.
+
 ## [0.2.3] - 2026-12-12
 
 ### Fixed
@@ -47,7 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Headless CLI verification modes**: `--discover-cli` and `--probe <uri>`.
 - Local offline Flatpak development manifest (`io.github.marcomsousa.Imprint.yml`) and deterministic Cargo vendor source generator (`build-aux/gen-cargo-sources.py`).
 
-[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/marcomsousa/imprint/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/marcomsousa/imprint/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/marcomsousa/imprint/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/marcomsousa/imprint/compare/v0.2.0...v0.2.1

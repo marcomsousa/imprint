@@ -57,16 +57,12 @@ jobs:
           assert m, f"Missing ## [{ver}] section in CHANGELOG.md"
           notes = re.sub(r"\n\[[^\]]+\]: https://.*$", "", m.group(1), flags=re.MULTILINE).strip()
           install_note = (
-              "\n\n### Install & Automatic Updates (Flatpak Repo)\n\n"
+              "\n\n### Install & Automatic Updates (Flatpak)\n\n"
               "```bash\n"
-              "flatpak install --user https://marcomsousa.github.io/imprint/imprint.flatpakref\n"
+              "flatpak install --user https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref\n"
               "flatpak run io.github.marcomsousa.Imprint\n"
               "```\n\n"
-              "Once installed via `.flatpakref`, updates arrive automatically with `flatpak update`, GNOME Software, or KDE Discover.\n\n"
-              "### Offline / Direct Bundle Fallback\n\n"
-              "```bash\n"
-              f"flatpak install --user https://github.com/marcomsousa/imprint/releases/download/{tag}/imprint-x86_64.flatpak\n"
-              "```\n"
+              "Once installed via `imprint.flatpakref`, updates arrive automatically via `flatpak update`, GNOME Software, or KDE Discover from the GPG-signed GitHub Pages OSTree repository.\n"
           )
           Path("/tmp/release-notes.md").write_text(notes + install_note, encoding="utf-8")
           print(f"Extracted release notes for {tag} ({len(notes)} chars)")
@@ -79,7 +75,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
-      - name: Build GPG-signed Flatpak OSTree repo, pages site, and bundle
+      - name: Build GPG-signed Flatpak OSTree repo, pages site, and flatpakref
         env:
           FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
           FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
@@ -109,13 +105,9 @@ jobs:
             --default-branch=stable \
             pages/repo
 
-          flatpak build-bundle pages/repo imprint-x86_64.flatpak io.github.marcomsousa.Imprint stable \
-            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
-          sha256sum imprint-x86_64.flatpak > imprint-x86_64.flatpak.sha256
-
           touch pages/.nojekyll
 
-          cat > pages/imprint.flatpakref <<EOF
+          cat > imprint.flatpakref <<EOF
           [Flatpak Ref]
           Title=Imprint
           Name=io.github.marcomsousa.Imprint
@@ -154,9 +146,9 @@ jobs:
           <body>
             <h1>Imprint Flatpak Repository</h1>
             <p>Latest release: <strong>${TAG}</strong> &mdash; Direct driverless IPP/IPPS printing powered by <code>libcups 3.0</code>.</p>
-            <p><a class="btn" href="imprint.flatpakref">Install Imprint (.flatpakref)</a></p>
+            <p><a class="btn" href="https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref">Install Imprint (.flatpakref)</a></p>
             <h2>Command-Line Installation</h2>
-            <pre>flatpak install --user https://marcomsousa.github.io/imprint/imprint.flatpakref
+            <pre>flatpak install --user https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref
           flatpak run io.github.marcomsousa.Imprint</pre>
             <p>Updates are delivered automatically via <code>flatpak update</code>, GNOME Software, and KDE Discover.</p>
             <p><a href="https://github.com/marcomsousa/imprint">View source &amp; releases on GitHub</a></p>
@@ -179,7 +171,7 @@ jobs:
           done
 
           sed 's|https://marcomsousa.github.io/imprint/repo/|http://127.0.0.1:18080/repo/|g' \
-            pages/imprint.flatpakref > /tmp/smoke.flatpakref
+            imprint.flatpakref > /tmp/smoke.flatpakref
 
           flatpak install --user -y --noninteractive /tmp/smoke.flatpakref
           flatpak info --user io.github.marcomsousa.Imprint//stable
@@ -192,16 +184,16 @@ jobs:
         with:
           path: pages
 
-      - name: Create or update GitHub Release with Flatpak bundle
+      - name: Create or update GitHub Release with imprint.flatpakref
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "Imprint $TAG" --notes-file /tmp/release-notes.md
-            gh release upload "$TAG" imprint-x86_64.flatpak imprint-x86_64.flatpak.sha256 --clobber
+            gh release upload "$TAG" imprint.flatpakref --clobber
           else
-            gh release create "$TAG" imprint-x86_64.flatpak imprint-x86_64.flatpak.sha256 \
+            gh release create "$TAG" imprint.flatpakref \
               --title "Imprint $TAG" --notes-file /tmp/release-notes.md
           fi
 

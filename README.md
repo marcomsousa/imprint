@@ -17,17 +17,10 @@ See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## Installing via Flatpak (Automatic Updates)
 
-Install once from the GPG-signed GitHub Pages Flatpak repository — updates arrive automatically via `flatpak update`, GNOME Software, or KDE Discover without cloning or building:
+Install once from [GitHub Releases](https://github.com/marcomsousa/imprint/releases/latest) — Imprint is fetched from the GPG-signed GitHub Pages OSTree repository and updates arrive automatically via `flatpak update`, GNOME Software, or KDE Discover without cloning or building:
 
 ```bash
-flatpak install --user https://marcomsousa.github.io/imprint/imprint.flatpakref
-flatpak run io.github.marcomsousa.Imprint
-```
-
-Alternatively, for offline/manual installs, download the single-file bundle from [GitHub Releases](https://github.com/marcomsousa/imprint/releases/latest):
-
-```bash
-flatpak install --user https://github.com/marcomsousa/imprint/releases/latest/download/imprint-x86_64.flatpak
+flatpak install --user https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref
 flatpak run io.github.marcomsousa.Imprint
 ```
 

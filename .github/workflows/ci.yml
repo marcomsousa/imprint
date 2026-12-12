@@ -28,7 +28,7 @@ jobs:
       - name: Install system build dependencies
         run: |
           dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
-            gcc pkgconf-pkg-config rust cargo clippy \
+            gcc pkgconf-pkg-config rust cargo clippy gettext glibc-langpack-en \
             'pkgconfig(gtk4)' 'pkgconfig(libadwaita-1)' \
             'pkgconfig(poppler-glib)' \
             'pkgconfig(avahi-client)' 'pkgconfig(gnutls)' \
@@ -106,7 +106,7 @@ jobs:
       - name: Install system build dependencies
         run: |
           dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
-            gcc pkgconf-pkg-config rust cargo clippy \
+            gcc pkgconf-pkg-config rust cargo clippy gettext glibc-langpack-en \
             'pkgconfig(gtk4)' 'pkgconfig(libadwaita-1)' \
             'pkgconfig(poppler-glib)' \
             'pkgconfig(avahi-client)' 'pkgconfig(gnutls)' \

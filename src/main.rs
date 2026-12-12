@@ -1,4 +1,5 @@
 mod cups;
+mod i18n;
 mod pdf;
 mod print_dialog;
 mod storage;
@@ -478,6 +479,8 @@ fn main() -> glib::ExitCode {
             glib::ExitCode::FAILURE
         };
     }
+
+    i18n::init();
 
     let app = adw::Application::builder()
         .application_id(APP_ID)

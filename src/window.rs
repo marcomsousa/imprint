@@ -9,9 +9,10 @@ use gtk4::{self as gtk, gdk, gio, glib};
 use libadwaita as adw;
 
 use crate::cups::{
-    self, DiscoveredPrinter, PrinterDetails, PrinterState, best_raster_capability,
+    self, DiscoveredPrinter, PrinterDetails, PrinterState, best_raster_capability_ui,
     normalize_manual_uri,
 };
+use crate::i18n::{tr, tr_fmt};
 use crate::print_dialog::{self, PrintablePrinter};
 use crate::storage;
 
@@ -61,21 +62,21 @@ impl ImprintWindow {
         let sidebar_header = adw::HeaderBar::new();
         let refresh_button = gtk::Button::builder()
             .icon_name("view-refresh-symbolic")
-            .tooltip_text("Scan network for printers")
+            .tooltip_text(tr("Scan network for printers"))
             .build();
         let add_button = gtk::Button::builder()
             .icon_name("list-add-symbolic")
-            .tooltip_text("Add printer by IP address or URI")
+            .tooltip_text(tr("Add printer by IP address or URI"))
             .build();
 
         let menu = gio::Menu::new();
-        menu.append(Some("Open PDF…"), Some("app.open-pdf"));
-        menu.append(Some("Keyboard Shortcuts"), Some("app.shortcuts"));
-        menu.append(Some("About Imprint"), Some("app.about"));
+        menu.append(Some(&tr("Open PDF…")), Some("app.open-pdf"));
+        menu.append(Some(&tr("Keyboard Shortcuts")), Some("app.shortcuts"));
+        menu.append(Some(&tr("About Imprint")), Some("app.about"));
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .menu_model(&menu)
-            .tooltip_text("Main Menu")
+            .tooltip_text(tr("Main Menu"))
             .build();
 
         sidebar_header.pack_start(&refresh_button);
@@ -91,8 +92,8 @@ impl ImprintWindow {
         scanning_spinner.set_width_request(32);
         scanning_spinner.set_height_request(32);
         let scanning_page = adw::StatusPage::builder()
-            .title("Scanning Network")
-            .description("Looking for IPP and IPPS printers via DNS-SD…")
+            .title(tr("Scanning Network"))
+            .description(tr("Looking for IPP and IPPS printers via DNS-SD…"))
             .child(&scanning_spinner)
             .build();
 
@@ -102,11 +103,11 @@ impl ImprintWindow {
             .halign(gtk::Align::Center)
             .build();
         let empty_retry_btn = gtk::Button::builder()
-            .label("Scan Again")
+            .label(tr("Scan Again"))
             .css_classes(["suggested-action", "pill"])
             .build();
         let empty_add_btn = gtk::Button::builder()
-            .label("Add by IP/URI")
+            .label(tr("Add by IP/URI"))
             .css_classes(["pill"])
             .build();
         empty_actions.append(&empty_retry_btn);
@@ -114,8 +115,8 @@ impl ImprintWindow {
 
         let empty_page = adw::StatusPage::builder()
             .icon_name("io.github.marcomsousa.Imprint-symbolic")
-            .title("No Printers Found")
-            .description("Ensure your printer is powered on and connected to the same local network, or add it manually by IP.")
+            .title(tr("No Printers Found"))
+            .description(tr("Ensure your printer is powered on and connected to the same local network, or add it manually by IP."))
             .child(&empty_actions)
             .build();
 
@@ -138,7 +139,7 @@ impl ImprintWindow {
         sidebar_toolbar.set_content(Some(&sidebar_stack));
 
         let sidebar_page = adw::NavigationPage::builder()
-            .title("Printers")
+            .title(tr("Printers"))
             .child(&sidebar_toolbar)
             .build();
 
@@ -146,31 +147,31 @@ impl ImprintWindow {
         let detail_header = adw::HeaderBar::new();
         let print_pdf_content = adw::ButtonContent::builder()
             .icon_name("document-print-symbolic")
-            .label("Print PDF…")
+            .label(tr("Print PDF…"))
             .build();
         let print_pdf_button = gtk::Button::builder()
             .child(&print_pdf_content)
             .css_classes(["suggested-action"])
-            .tooltip_text("Open a PDF file with Print Preview and printer options")
+            .tooltip_text(tr("Open a PDF file with Print Preview and printer options"))
             .visible(false)
             .build();
         let test_print_content = adw::ButtonContent::builder()
             .icon_name("io.github.marcomsousa.Imprint-symbolic")
-            .label("Test Print")
+            .label(tr("Test Print"))
             .build();
         let test_print_button = gtk::Button::builder()
             .child(&test_print_content)
-            .tooltip_text("Print a driverless IPP test page")
+            .tooltip_text(tr("Print a driverless IPP test page"))
             .visible(false)
             .build();
         let reprobe_button = gtk::Button::builder()
             .icon_name("view-refresh-symbolic")
-            .tooltip_text("Refresh printer IPP attributes")
+            .tooltip_text(tr("Refresh printer IPP attributes"))
             .visible(false)
             .build();
         let remove_button = gtk::Button::builder()
             .icon_name("user-trash-symbolic")
-            .tooltip_text("Remove manually added printer")
+            .tooltip_text(tr("Remove manually added printer"))
             .visible(false)
             .build();
         detail_header.pack_end(&print_pdf_button);
@@ -184,28 +185,28 @@ impl ImprintWindow {
 
         let placeholder_page = adw::StatusPage::builder()
             .icon_name("io.github.marcomsousa.Imprint-symbolic")
-            .title("Select a Printer")
-            .description("Choose a discovered printer on the left to inspect its live IPP status, ink levels, and driverless capabilities.")
+            .title(tr("Select a Printer"))
+            .description(tr("Choose a discovered printer on the left to inspect its live IPP status, ink levels, and driverless capabilities."))
             .build();
 
         let loading_spinner = adw::Spinner::new();
         loading_spinner.set_width_request(36);
         loading_spinner.set_height_request(36);
         let loading_page = adw::StatusPage::builder()
-            .title("Querying Printer")
-            .description("Fetching live IPP attributes over the network…")
+            .title(tr("Querying Printer"))
+            .description(tr("Fetching live IPP attributes over the network…"))
             .child(&loading_spinner)
             .build();
 
         let error_retry_btn = gtk::Button::builder()
-            .label("Retry")
+            .label(tr("Retry"))
             .halign(gtk::Align::Center)
             .css_classes(["suggested-action", "pill"])
             .build();
         let error_page = adw::StatusPage::builder()
             .icon_name("dialog-warning-symbolic")
-            .title("Connection Failed")
-            .description("Could not query IPP attributes from this printer.")
+            .title(tr("Connection Failed"))
+            .description(tr("Could not query IPP attributes from this printer."))
             .child(&error_retry_btn)
             .build();
 
@@ -224,7 +225,7 @@ impl ImprintWindow {
         detail_toolbar.set_content(Some(&detail_stack));
 
         let detail_page = adw::NavigationPage::builder()
-            .title("Printer Details")
+            .title(tr("Printer Details"))
             .child(&detail_toolbar)
             .build();
 
@@ -473,12 +474,12 @@ impl ImprintWindow {
                     self.remove_button.set_visible(false);
                     self.print_pdf_button.set_visible(false);
                     self.test_print_button.set_visible(false);
-                    self.error_page.set_title("Network Discovery Error");
+                    self.error_page.set_title(&tr("Network Discovery Error"));
                     self.error_page.set_description(Some(&err.message));
                     self.detail_stack.set_visible_child_name("error");
                 } else {
                     let toast =
-                        adw::Toast::new("Network discovery unavailable — showing saved printers.");
+                        adw::Toast::new(&tr("Network discovery unavailable — showing saved printers."));
                     toast.set_timeout(4);
                     self.toast_overlay.add_toast(toast);
                 }
@@ -495,7 +496,7 @@ impl ImprintWindow {
         if printers.is_empty() {
             self.sidebar_stack.set_visible_child_name("empty");
             self.detail_stack.set_visible_child_name("placeholder");
-            self.detail_page.set_title("Printer Details");
+            self.detail_page.set_title(&tr("Printer Details"));
             self.reprobe_button.set_visible(false);
             self.remove_button.set_visible(false);
             self.print_pdf_button.set_visible(false);
@@ -535,7 +536,7 @@ impl ImprintWindow {
             if p.is_manual {
                 let row_remove_btn = gtk::Button::builder()
                     .icon_name("user-trash-symbolic")
-                    .tooltip_text("Remove printer")
+                    .tooltip_text(tr("Remove printer"))
                     .valign(gtk::Align::Center)
                     .css_classes(["flat"])
                     .build();
@@ -641,10 +642,10 @@ impl ImprintWindow {
                         {
                             this.print_pdf_button.set_visible(false);
                             this.test_print_button.set_visible(false);
-                            this.error_page.set_title("Could Not Reach Printer");
-                            this.error_page.set_description(Some(&format!(
-                                "Failed querying {}:\n{}",
-                                discovered.uri, err.message
+                            this.error_page.set_title(&tr("Could Not Reach Printer"));
+                            this.error_page.set_description(Some(&tr_fmt(
+                                "Failed querying {uri}:\n{error}",
+                                &[("uri", &discovered.uri), ("error", &err.message)],
                             )));
                             this.detail_stack.set_visible_child_name("error");
                         }
@@ -665,7 +666,7 @@ impl ImprintWindow {
 
         // 1. Overview & Connection
         let overview_group = adw::PreferencesGroup::builder()
-            .title("Overview &amp; Connection")
+            .title(glib::markup_escape_text(&tr("Overview & Connection")))
             .build();
 
         let model = details
@@ -673,20 +674,21 @@ impl ImprintWindow {
             .as_deref()
             .or(discovered.make_and_model.as_deref())
             .unwrap_or(&discovered.name);
-        overview_group.add(&info_row("Model", model, false));
+        overview_group.add(&info_row(&tr("Model"), model, false));
 
         // Status row with pill badge
+        let state_label = details.state.ui_label();
         let state_text = match details.state_reasons.as_deref() {
-            Some(r) if r != "none" => format!("{} ({r})", details.state.label()),
-            _ => details.state.label().to_string(),
+            Some(r) if r != "none" => format!("{state_label} ({r})"),
+            _ => state_label.clone(),
         };
         let status_row = adw::ActionRow::builder()
-            .title("Status")
+            .title(glib::markup_escape_text(&tr("Status")))
             .subtitle(glib::markup_escape_text(&state_text))
             .subtitle_lines(0)
             .build();
         let state_badge = gtk::Label::builder()
-            .label(details.state.label())
+            .label(&state_label)
             .valign(gtk::Align::Center)
             .css_classes(match details.state {
                 PrinterState::Idle => ["badge-pill", "badge-idle"],
@@ -698,18 +700,18 @@ impl ImprintWindow {
         status_row.add_suffix(&state_badge);
         overview_group.add(&status_row);
 
-        overview_group.add(&info_row("Active IPP URI", &details.active_uri, true));
-        overview_group.add(&info_row("Resolved IP Address", &details.resolved_ip, true));
+        overview_group.add(&info_row(&tr("Active IPP URI"), &details.active_uri, true));
+        overview_group.add(&info_row(&tr("Resolved IP Address"), &details.resolved_ip, true));
 
         if discovered.is_manual {
-            overview_group.add(&info_row("Connection Source", "Added manually", false));
+            overview_group.add(&info_row(&tr("Connection Source"), &tr("Added manually"), false));
         }
 
         if let Some(fw) = details.firmware.as_deref() {
-            overview_group.add(&info_row("Firmware", fw, true));
+            overview_group.add(&info_row(&tr("Firmware"), fw, true));
         }
         if let Some(loc) = details.location.as_deref().or(discovered.location.as_deref()) {
-            overview_group.add(&info_row("Location", loc, false));
+            overview_group.add(&info_row(&tr("Location"), loc, false));
         }
 
         if let Some(web_url) = details
@@ -719,7 +721,7 @@ impl ImprintWindow {
             .or(details.more_info_uri.as_deref())
         {
             let web_row = adw::ActionRow::builder()
-                .title("Printer Web Interface")
+                .title(glib::markup_escape_text(&tr("Printer Web Interface")))
                 .subtitle(glib::markup_escape_text(web_url))
                 .subtitle_lines(0)
                 .activatable(true)
@@ -739,8 +741,10 @@ impl ImprintWindow {
         // 2. Ink & Toner Levels
         if !details.markers.is_empty() {
             let markers_group = adw::PreferencesGroup::builder()
-                .title("Ink &amp; Toner Levels")
-                .description("Estimated levels reported by the printer over IPP")
+                .title(glib::markup_escape_text(&tr("Ink & Toner Levels")))
+                .description(glib::markup_escape_text(&tr(
+                    "Estimated levels reported by the printer over IPP",
+                )))
                 .build();
 
             for marker in &details.markers {
@@ -768,7 +772,7 @@ impl ImprintWindow {
                     right_box.append(&level_bar);
 
                     let pct_text = if marker.is_low() {
-                        format!("{}% (Low)", marker.level)
+                        tr_fmt("{level}% (Low)", &[("level", &marker.level.to_string())])
                     } else {
                         format!("{}%", marker.level)
                     };
@@ -785,7 +789,7 @@ impl ImprintWindow {
                     right_box.append(&pct_label);
                 } else {
                     let unknown_label = gtk::Label::builder()
-                        .label("Unknown")
+                        .label(tr("Unknown"))
                         .css_classes(["dim-label"])
                         .build();
                     right_box.append(&unknown_label);
@@ -800,43 +804,45 @@ impl ImprintWindow {
 
         // 3. IPP Capabilities
         let caps_group = adw::PreferencesGroup::builder()
-            .title("IPP Driverless Capabilities")
-            .description("Attributes exposed natively via Get-Printer-Attributes (no PPD)")
+            .title(glib::markup_escape_text(&tr("IPP Driverless Capabilities")))
+            .description(glib::markup_escape_text(&tr(
+                "Attributes exposed natively via Get-Printer-Attributes (no PPD)",
+            )))
             .build();
 
         caps_group.add(&info_row(
-            "Direct Print Path",
-            &best_raster_capability(details),
+            &tr("Direct Print Path"),
+            &best_raster_capability_ui(details),
             false,
         ));
 
         if let Some(formats) = details.document_formats.as_deref() {
-            caps_group.add(&info_row("Document Formats", formats, true));
+            caps_group.add(&info_row(&tr("Document Formats"), formats, true));
         }
         if let Some(pwg_res) = details.pwg_resolutions.as_deref() {
-            caps_group.add(&info_row("PWG Raster Resolutions", pwg_res, true));
+            caps_group.add(&info_row(&tr("PWG Raster Resolutions"), pwg_res, true));
         }
         if let Some(res) = details.printer_resolutions.as_deref() {
-            caps_group.add(&info_row("Engine Resolutions", res, true));
+            caps_group.add(&info_row(&tr("Engine Resolutions"), res, true));
         }
         if let Some(urf) = details.urf_supported.as_deref() {
-            caps_group.add(&info_row("URF (Apple Raster) Flags", urf, true));
+            caps_group.add(&info_row(&tr("URF (Apple Raster) Flags"), urf, true));
         }
         if let Some(colors) = details.color_modes.as_deref() {
             let color_text = match details.color_mode_default.as_deref() {
-                Some(def) => format!("{colors} (default: {def})"),
+                Some(def) => tr_fmt("{modes} (default: {default})", &[("modes", colors), ("default", def)]),
                 None => colors.to_string(),
             };
-            caps_group.add(&info_row("Color Modes", &color_text, false));
+            caps_group.add(&info_row(&tr("Color Modes"), &color_text, false));
         }
         if let Some(sides) = details.sides_supported.as_deref() {
-            caps_group.add(&info_row("Two-Sided / Duplex", sides, false));
+            caps_group.add(&info_row(&tr("Two-Sided / Duplex"), sides, false));
         }
         if let Some(qualities) = details.print_qualities.as_deref() {
-            caps_group.add(&info_row("Print Qualities", qualities, false));
+            caps_group.add(&info_row(&tr("Print Qualities"), qualities, false));
         }
         if let Some(media) = details.media_types.as_deref() {
-            caps_group.add(&info_row("Media Types", media, false));
+            caps_group.add(&info_row(&tr("Media Types"), media, false));
         }
 
         prefs.add(&caps_group);
@@ -849,24 +855,26 @@ impl ImprintWindow {
         self.print_pdf_button.set_visible(true);
         self.print_pdf_button
             .set_sensitive(!*self.printing.borrow() && pdf_supported);
-        self.print_pdf_button.set_tooltip_text(Some(if pdf_supported {
-            "Open a PDF file with Print Preview and printer options"
+        let pdf_tip = if pdf_supported {
+            tr("Open a PDF file with Print Preview and printer options")
         } else {
-            "Printer does not advertise application/pdf, image/pwg-raster, or image/urf"
-        }));
+            tr("Printer does not advertise application/pdf, image/pwg-raster, or image/urf")
+        };
+        self.print_pdf_button.set_tooltip_text(Some(&pdf_tip));
         self.test_print_button.set_visible(true);
         self.test_print_button
             .set_sensitive(!*self.printing.borrow() && raster_supported);
-        self.test_print_button.set_tooltip_text(Some(if raster_supported {
-            "Print a driverless IPP test page"
+        let test_tip = if raster_supported {
+            tr("Print a driverless IPP test page")
         } else {
-            "Printer does not advertise image/pwg-raster or image/urf"
-        }));
+            tr("Printer does not advertise image/pwg-raster or image/urf")
+        };
+        self.test_print_button.set_tooltip_text(Some(&test_tip));
     }
 
     pub fn choose_and_print_pdf(self: &Rc<Self>) {
         let pdf_filter = gtk::FileFilter::new();
-        pdf_filter.set_name(Some("PDF Documents"));
+        pdf_filter.set_name(Some(&tr("PDF Documents")));
         pdf_filter.add_mime_type("application/pdf");
         pdf_filter.add_pattern("*.pdf");
 
@@ -874,8 +882,8 @@ impl ImprintWindow {
         filters.append(&pdf_filter);
 
         let dialog = gtk::FileDialog::builder()
-            .title("Print PDF Document")
-            .accept_label("Preview & Print")
+            .title(tr("Print PDF Document"))
+            .accept_label(tr("Preview & Print"))
             .modal(true)
             .filters(&filters)
             .default_filter(&pdf_filter)
@@ -916,11 +924,11 @@ impl ImprintWindow {
         if printable.is_empty() {
             if *self.discovering.borrow() || has_any_discovered {
                 *self.pending_pdf.borrow_mut() = Some(path);
-                let toast = adw::Toast::new("Waiting for printer capabilities before opening PDF…");
+                let toast = adw::Toast::new(&tr("Waiting for printer capabilities before opening PDF…"));
                 toast.set_timeout(3);
                 self.toast_overlay.add_toast(toast);
             } else {
-                let toast = adw::Toast::new("Discover or add a PDF-capable IPP printer first.");
+                let toast = adw::Toast::new(&tr("Discover or add a PDF-capable IPP printer first."));
                 toast.set_timeout(4);
                 self.toast_overlay.add_toast(toast);
             }
@@ -951,7 +959,7 @@ impl ImprintWindow {
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
             if !is_pdf {
-                let toast = adw::Toast::new("Drop a .pdf file to preview and print.");
+                let toast = adw::Toast::new(&tr("Drop a .pdf file to preview and print."));
                 toast.set_timeout(3);
                 this.toast_overlay.add_toast(toast);
                 return false;
@@ -986,13 +994,14 @@ impl ImprintWindow {
         };
 
         let dialog = adw::AlertDialog::builder()
-            .heading("Print Test Page?")
-            .body(format!(
-                "Send a single-page driverless IPP diagnostic sheet to {printer_name} ({active_uri})?"
+            .heading(tr("Print Test Page?"))
+            .body(tr_fmt(
+                "Send a single-page driverless IPP diagnostic sheet to {printer} ({uri})?",
+                &[("printer", &printer_name), ("uri", &active_uri)],
             ))
             .build();
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("print", "Print Test Page");
+        dialog.add_response("cancel", &tr("Cancel"));
+        dialog.add_response("print", &tr("Print Test Page"));
         dialog.set_response_appearance("print", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("print"));
         dialog.set_close_response("cancel");
@@ -1033,9 +1042,12 @@ impl ImprintWindow {
         *self.printing.borrow_mut() = true;
         self.remove_button.set_sensitive(false);
         self.test_print_button.set_sensitive(false);
-        self.test_print_content.set_label("Printing…");
+        self.test_print_content.set_label(&tr("Printing…"));
 
-        let sending_toast = adw::Toast::new(&format!("Sending test page to {printer_name}…"));
+        let sending_toast = adw::Toast::new(&tr_fmt(
+            "Sending test page to {printer}…",
+            &[("printer", &printer_name)],
+        ));
         sending_toast.set_timeout(3);
         self.toast_overlay.add_toast(sending_toast);
 
@@ -1059,15 +1071,21 @@ impl ImprintWindow {
                 this.finish_test_print();
                 match result {
                     Ok(res) => {
+                        let dpi_str = res.raster_config.xdpi.to_string();
                         let msg = if dry_run {
-                            format!(
-                                "Test page dry-run OK ({} {} dpi · no job sent)",
-                                res.document_format, res.raster_config.xdpi
+                            tr_fmt(
+                                "Test page dry-run OK ({format} {dpi} dpi · no job sent)",
+                                &[("format", &res.document_format), ("dpi", &dpi_str)],
                             )
                         } else {
-                            format!(
-                                "Test page sent (Job #{} · {} {} dpi)",
-                                res.job_id, res.document_format, res.raster_config.xdpi
+                            let job_str = res.job_id.to_string();
+                            tr_fmt(
+                                "Test page sent (Job #{job} · {format} {dpi} dpi)",
+                                &[
+                                    ("job", &job_str),
+                                    ("format", &res.document_format),
+                                    ("dpi", &dpi_str),
+                                ],
                             )
                         };
                         let toast = adw::Toast::new(&msg);
@@ -1076,10 +1094,10 @@ impl ImprintWindow {
                     }
                     Err(err) => {
                         let err_dialog = adw::AlertDialog::builder()
-                            .heading("Test Print Failed")
+                            .heading(tr("Test Print Failed"))
                             .body(&err.message)
                             .build();
-                        err_dialog.add_response("close", "OK");
+                        err_dialog.add_response("close", &tr("OK"));
                         err_dialog.set_default_response(Some("close"));
                         err_dialog.set_close_response("close");
                         err_dialog.present(Some(&this.window));
@@ -1098,7 +1116,7 @@ impl ImprintWindow {
     fn finish_test_print(&self) {
         *self.printing.borrow_mut() = false;
         self.remove_button.set_sensitive(true);
-        self.test_print_content.set_label("Test Print");
+        self.test_print_content.set_label(&tr("Test Print"));
         let can_print = (*self.selected_index.borrow())
             .and_then(|i| self.printers.borrow().get(i)?.details.as_ref().map(cups::supports_driverless_raster))
             .unwrap_or(false);
@@ -1107,7 +1125,7 @@ impl ImprintWindow {
 
     fn show_manual_add_dialog(self: &Rc<Self>) {
         let dialog = adw::Dialog::builder()
-            .title("Add Printer by IP or URI")
+            .title(tr("Add Printer by IP or URI"))
             .content_width(420)
             .build();
 
@@ -1125,7 +1143,7 @@ impl ImprintWindow {
             .build();
 
         let desc = gtk::Label::builder()
-            .label("Enter a printer IP address, hostname, or full ipp:// / ipps:// URI.")
+            .label(tr("Enter a printer IP address, hostname, or full ipp:// / ipps:// URI."))
             .wrap(true)
             .xalign(0.0)
             .css_classes(["dim-label"])
@@ -1137,7 +1155,7 @@ impl ImprintWindow {
             .build();
 
         let entry = adw::EntryRow::builder()
-            .title("IP Address or URI")
+            .title(tr("IP Address or URI"))
             .activates_default(true)
             .build();
         entry.set_text("192.168.15.161");
@@ -1154,7 +1172,7 @@ impl ImprintWindow {
         spinner.set_visible(false);
 
         let connect_btn = gtk::Button::builder()
-            .label("Connect & Inspect")
+            .label(tr("Connect & Inspect"))
             .css_classes(["suggested-action", "pill"])
             .halign(gtk::Align::End)
             .build();
@@ -1315,9 +1333,9 @@ impl ImprintWindow {
                 .and_then(|idx| self.printers.borrow().get(idx).map(|e| e.discovered.uri == uri))
                 .unwrap_or(false);
             if is_selected_target {
-                let toast = adw::Toast::new(
+                let toast = adw::Toast::new(&tr(
                     "Wait for the current print job to finish before removing this printer.",
-                );
+                ));
                 toast.set_timeout(3);
                 self.toast_overlay.add_toast(toast);
                 return;
@@ -1336,9 +1354,12 @@ impl ImprintWindow {
         self.rebuild_sidebar(next_sel);
 
         let toast = adw::Toast::builder()
-            .title(format!("Removed {}", removed_entry.discovered.name))
+            .title(tr_fmt(
+                "Removed {printer}",
+                &[("printer", &removed_entry.discovered.name)],
+            ))
             .timeout(5)
-            .button_label("Undo")
+            .button_label(tr("Undo"))
             .build();
 
         let undo_state = Rc::new(RefCell::new(Some((removed_idx, removed_entry))));
@@ -1444,38 +1465,47 @@ fn create_color_swatch(hex_color: &str) -> gtk::DrawingArea {
 pub fn show_shortcuts_dialog(parent: &adw::ApplicationWindow) {
     let dialog = adw::ShortcutsDialog::new();
 
-    let general = adw::ShortcutsSection::new(Some("General"));
+    let general = adw::ShortcutsSection::new(Some(&tr("General")));
     general.add(adw::ShortcutsItem::from_action(
-        "Scan network for printers",
+        &tr("Scan network for printers"),
         "app.refresh",
     ));
     general.add(adw::ShortcutsItem::from_action(
-        "Open & print PDF",
+        &tr("Open & print PDF"),
         "app.open-pdf",
     ));
     general.add(adw::ShortcutsItem::from_action(
-        "Add printer by IP or URI",
+        &tr("Add printer by IP or URI"),
         "app.add-printer",
     ));
     general.add(adw::ShortcutsItem::from_action(
-        "Print test page",
+        &tr("Print test page"),
         "app.test-print",
     ));
     general.add(adw::ShortcutsItem::from_action(
-        "Keyboard shortcuts",
+        &tr("Keyboard shortcuts"),
         "app.shortcuts",
     ));
-    general.add(adw::ShortcutsItem::from_action("Quit", "app.quit"));
+    general.add(adw::ShortcutsItem::from_action(&tr("Quit"), "app.quit"));
     dialog.add(general);
 
-    let preview = adw::ShortcutsSection::new(Some("Print Preview"));
-    preview.add(adw::ShortcutsItem::new("Previous page", "Page_Up Left"));
-    preview.add(adw::ShortcutsItem::new("Next page", "Page_Down Right"));
-    preview.add(adw::ShortcutsItem::new("Zoom in", "<Control>plus <Control>equal"));
-    preview.add(adw::ShortcutsItem::new("Zoom out", "<Control>minus"));
-    preview.add(adw::ShortcutsItem::new("Fit page to window", "<Control>0"));
-    preview.add(adw::ShortcutsItem::new("Print document", "<Control>Return"));
-    preview.add(adw::ShortcutsItem::new("Close preview", "Escape"));
+    let preview = adw::ShortcutsSection::new(Some(&tr("Print Preview")));
+    preview.add(adw::ShortcutsItem::new(&tr("Previous page"), "Page_Up Left"));
+    preview.add(adw::ShortcutsItem::new(&tr("Next page"), "Page_Down Right"));
+    preview.add(adw::ShortcutsItem::new(
+        &tr("Zoom in"),
+        "<Control>plus <Control>equal",
+    ));
+    preview.add(adw::ShortcutsItem::new(&tr("Zoom out"), "<Control>minus"));
+    preview.add(adw::ShortcutsItem::new(
+        &tr("Fit page to window"),
+        "<Control>0",
+    ));
+    preview.add(adw::ShortcutsItem::new(
+        &tr("Print document"),
+        "<Control>Return",
+    ));
+    preview.add(adw::ShortcutsItem::new(&tr("Close preview"), "Escape"));
     dialog.add(preview);
 
     dialog.present(Some(parent));
@@ -1491,8 +1521,9 @@ pub fn show_about_dialog(parent: &adw::ApplicationWindow) {
         .website("https://github.com/marcomsousa/imprint")
         .issue_url("https://github.com/marcomsousa/imprint/issues")
         .license_type(gtk::License::Gpl30)
-        .comments(format!(
-            "Direct IPP network printer discovery and printing powered by libcups {ver}."
+        .comments(tr_fmt(
+            "Direct IPP network printer discovery and printing powered by libcups {version}.",
+            &[("version", &ver)],
         ))
         .build();
     about.present(Some(parent));

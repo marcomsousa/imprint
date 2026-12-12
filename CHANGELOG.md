@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-12
+
+### Added
+- Automated single-file `imprint-x86_64.flatpak` bundle and SHA256 checksum builds in `.github/workflows/release.yml`, allowing direct Flatpak installation from GitHub Releases without cloning the repository.
+- Direct GitHub Release Flatpak install instructions in `README.md`.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added
@@ -30,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Headless CLI verification modes**: `--discover-cli` and `--probe <uri>`.
 - Local offline Flatpak development manifest (`io.github.marcomsousa.Imprint.yml`) and deterministic Cargo vendor source generator (`build-aux/gen-cargo-sources.py`).
 
-[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/marcomsousa/imprint/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/marcomsousa/imprint/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/marcomsousa/imprint/releases/tag/v0.1.0

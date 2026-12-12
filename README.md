@@ -12,6 +12,15 @@ Modern GTK4 + Libadwaita desktop application for direct, driverless IPP/IPPS net
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 
+## Installing Directly from GitHub Releases (Flatpak)
+
+Install and run the latest prebuilt `x86_64` Flatpak bundle directly from GitHub Releases without cloning or building the repository:
+
+```bash
+flatpak install --user https://github.com/marcomsousa/imprint/releases/latest/download/imprint-x86_64.flatpak
+flatpak run io.github.marcomsousa.Imprint
+```
+
 ## Building & Running via Flatpak
 
 Requirements: `org.flatpak.Builder`, `org.gnome.Platform//51`, `org.gnome.Sdk//51`, and `org.freedesktop.Sdk.Extension.rust-stable//26.08`.

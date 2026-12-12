@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   release:
-    name: Publish GitHub Release
+    name: Build Flatpak Bundle & Publish Release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -33,6 +33,11 @@ jobs:
 
           cargo_ver = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
           assert cargo_ver == ver, f"Cargo.toml version {cargo_ver} != tag {ver}"
+
+          lock = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
+          lock_versions = [p["version"] for p in lock["package"] if p["name"] == "imprint"]
+          assert lock_versions == [ver], f"Cargo.lock imprint version {lock_versions} != {ver}"
+
           meta = ET.parse("data/io.github.marcomsousa.Imprint.metainfo.xml").getroot()
           meta_versions = [el.attrib["version"] for el in meta.findall("./releases/release")]
           assert ver in meta_versions, f"Version {ver} not found in MetaInfo releases: {meta_versions}"
@@ -45,17 +50,49 @@ jobs:
           m = pattern.search(changelog)
           assert m, f"Missing ## [{ver}] section in CHANGELOG.md"
           notes = re.sub(r"\n\[[^\]]+\]: https://.*$", "", m.group(1), flags=re.MULTILINE).strip()
-          Path("/tmp/release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          install_note = (
+              "\n\n### Direct Flatpak Install\n\n"
+              "```bash\n"
+              f"flatpak install --user https://github.com/marcomsousa/imprint/releases/download/{tag}/imprint-x86_64.flatpak\n"
+              "flatpak run io.github.marcomsousa.Imprint\n"
+              "```\n"
+          )
+          Path("/tmp/release-notes.md").write_text(notes + install_note, encoding="utf-8")
           print(f"Extracted release notes for {tag} ({len(notes)} chars)")
           PY
 
-      - name: Create or update GitHub Release
+      - name: Install Flatpak and flatpak-builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Build Flatpak OSTree repo and single-file bundle
+        run: |
+          flatpak-builder --user --disable-rofiles-fuse --force-clean \
+            --install-deps-from=flathub --repo=repo \
+            builddir io.github.marcomsousa.Imprint.yml
+          flatpak build-bundle repo imprint-x86_64.flatpak io.github.marcomsousa.Imprint \
+            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+          sha256sum imprint-x86_64.flatpak > imprint-x86_64.flatpak.sha256
+          ls -lh imprint-x86_64.flatpak imprint-x86_64.flatpak.sha256
+
+      - name: Smoke-test Flatpak bundle
+        run: |
+          flatpak install --user -y --noninteractive ./imprint-x86_64.flatpak
+          flatpak info --user io.github.marcomsousa.Imprint
+          flatpak run io.github.marcomsousa.Imprint --test-print 2>&1 | grep -q "Usage: imprint --test-print"
+
+      - name: Create or update GitHub Release with Flatpak bundle
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "Imprint $TAG" --notes-file /tmp/release-notes.md
+            gh release upload "$TAG" imprint-x86_64.flatpak imprint-x86_64.flatpak.sha256 --clobber
           else
-            gh release create "$TAG" --title "Imprint $TAG" --notes-file /tmp/release-notes.md
+            gh release create "$TAG" imprint-x86_64.flatpak imprint-x86_64.flatpak.sha256 \
+              --title "Imprint $TAG" --notes-file /tmp/release-notes.md
           fi

@@ -38,6 +38,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.2.1" date="2026-12-12">
+      <description>
+        <p>Automated single-file imprint-x86_64.flatpak release bundles with SHA256 checksums for direct installation from GitHub Releases.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-12">
       <description>
         <p>Added direct driverless Test Print support using a Cairo diagnostic sheet encoded via libcups 3.0.5 PWG Raster and Apple Raster (URF) over IPP Create-Job/Send-Document (with Print-Job fallback), plus --test-print CLI dry-run and PNG export modes.</p>

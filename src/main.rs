@@ -1,6 +1,11 @@
 mod cups;
+mod pdf;
+mod print_dialog;
 mod test_page;
 mod window;
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk4::{gio, glib};
@@ -209,6 +214,196 @@ fn run_cli_test_print(
     }
 }
 
+fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+        .filter(|s| !s.starts_with('-'))
+}
+
+fn run_cli_print_pdf(args: &[String], pos: usize) -> std::process::ExitCode {
+    println!("Imprint CLI (libcups {})", cups::cups_version());
+    let target = args.get(pos + 1).map(String::as_str).filter(|s| !s.starts_with('-'));
+    let file_arg = args.get(pos + 2).map(String::as_str).filter(|s| !s.starts_with('-'));
+    let (Some(target), Some(file_arg)) = (target, file_arg) else {
+        eprintln!(
+            "Usage: imprint --print-pdf <ip-or-uri> <file.pdf> [--pages <range>] [--copies <n>] \
+             [--color <mode>] [--sides <mode>] [--media <keyword>] [--media-type <type>] \
+             [--quality <draft|normal|high>] [--dpi <n>] [--orientation <auto|portrait|landscape>] \
+             [--scaling <fit|none|fill>] [--dry-run] [--save-preview-png <path>]"
+        );
+        return std::process::ExitCode::FAILURE;
+    };
+
+    let (uri, fallback, host) = match cups::normalize_manual_uri(target) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("Invalid target '{target}': {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    let details = cups::probe_printer(&uri, fallback.as_deref(), 5000).ok();
+    let mut opts = details
+        .as_ref()
+        .map(cups::PrintJobOptions::from_printer_details)
+        .unwrap_or_default();
+
+    if let Some(pages) = arg_value(args, "--pages") {
+        opts.page_range = pages.to_string();
+    }
+    if let Some(copies_str) = arg_value(args, "--copies") {
+        match copies_str.parse::<i32>() {
+            Ok(n) if n >= 1 => opts.copies = n,
+            _ => {
+                eprintln!("Invalid --copies value '{copies_str}'");
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    }
+    if let Some(color) = arg_value(args, "--color") {
+        opts.color_mode = Some(color.to_string());
+    }
+    if let Some(sides) = arg_value(args, "--sides") {
+        opts.sides = Some(sides.to_string());
+    }
+    if let Some(media) = arg_value(args, "--media") {
+        opts.media = Some(media.to_string());
+    }
+    if let Some(media_type) = arg_value(args, "--media-type") {
+        opts.media_type = Some(media_type.to_string());
+    }
+    if let Some(quality) = arg_value(args, "--quality") {
+        opts.print_quality = Some(quality.to_string());
+    }
+    if let Some(dpi_str) = arg_value(args, "--dpi") {
+        match dpi_str.parse::<i32>() {
+            Ok(d) if d > 0 => opts.resolution_dpi = Some(d),
+            _ => {
+                eprintln!("Invalid --dpi value '{dpi_str}'");
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    }
+    if let Some(orient) = arg_value(args, "--orientation") {
+        match cups::PageOrientation::from_keyword(orient) {
+            Ok(o) => opts.orientation = o,
+            Err(e) => {
+                eprintln!("{e}");
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    }
+    if let Some(scaling) = arg_value(args, "--scaling") {
+        match cups::PageScaling::from_keyword(scaling) {
+            Ok(s) => opts.scaling = s,
+            Err(e) => {
+                eprintln!("{e}");
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    }
+
+    let dry_run = args.iter().any(|a| a == "--dry-run") || test_page::is_env_dry_run();
+    let save_png = arg_value(args, "--save-preview-png").map(std::path::Path::new);
+    let pdf_path = std::path::Path::new(file_arg);
+
+    let label = details
+        .as_ref()
+        .and_then(|d| d.make_and_model.clone().or_else(|| d.name.clone()))
+        .unwrap_or(host);
+    println!(
+        "Preparing PDF print for {label} ({uri}){}...",
+        if dry_run { " (dry-run)" } else { "" }
+    );
+
+    match pdf::print_pdf(
+        &uri,
+        fallback.as_deref(),
+        details.as_ref(),
+        pdf_path,
+        &opts,
+        dry_run,
+        save_png,
+        |step, total| {
+            println!("    Rendering   : page {step} of {total}");
+        },
+    ) {
+        Ok(summary) => {
+            println!("    Active URI  : {}", summary.result.active_uri);
+            println!(
+                "    Format      : {} · {}x{} dpi · {}",
+                summary.result.document_format,
+                summary.result.raster_config.xdpi,
+                summary.result.raster_config.ydpi,
+                summary.result.raster_config.media_name
+            );
+            println!(
+                "    Pages/Sheets: {} selected page(s), {} total sheet(s)",
+                summary.pages_printed, summary.total_sheets
+            );
+            println!(
+                "    Payload     : {} ({} bytes)",
+                cups::format_bytes(summary.result.bytes_sent),
+                summary.result.bytes_sent
+            );
+            if let Some(png) = save_png {
+                println!("    Saved PNG   : {}", png.display());
+            }
+            if dry_run {
+                println!("    Result      : Dry-run OK (no job submitted)");
+            } else {
+                println!("    Result      : Submitted job #{}", summary.result.job_id);
+            }
+            std::process::ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("PDF print failed: {e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn ensure_window(
+    app: &adw::Application,
+    slot: &Rc<RefCell<Option<Rc<window::ImprintWindow>>>>,
+) -> Rc<window::ImprintWindow> {
+    if let Some(existing) = slot.borrow().as_ref() {
+        existing.window.present();
+        return Rc::clone(existing);
+    }
+
+    let imprint_win = window::ImprintWindow::new(app);
+    let win_ref = imprint_win.window.clone();
+
+    let about_action = gio::SimpleAction::new("about", None);
+    about_action.connect_activate(move |_, _| {
+        window::show_about_dialog(&win_ref);
+    });
+    app.add_action(&about_action);
+
+    let win_for_refresh = Rc::clone(&imprint_win);
+    let refresh_action = gio::SimpleAction::new("refresh", None);
+    refresh_action.connect_activate(move |_, _| {
+        win_for_refresh.start_discovery();
+    });
+    app.add_action(&refresh_action);
+    app.set_accels_for_action("app.refresh", &["<Primary>r", "F5"]);
+
+    let win_for_pdf = Rc::clone(&imprint_win);
+    let open_pdf_action = gio::SimpleAction::new("open-pdf", None);
+    open_pdf_action.connect_activate(move |_, _| {
+        win_for_pdf.choose_and_print_pdf();
+    });
+    app.add_action(&open_pdf_action);
+    app.set_accels_for_action("app.open-pdf", &["<Primary>o", "<Primary>p"]);
+
+    *slot.borrow_mut() = Some(Rc::clone(&imprint_win));
+    imprint_win.window.present();
+    imprint_win
+}
+
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--discover-cli") {
@@ -234,11 +429,7 @@ fn main() -> glib::ExitCode {
             .map(String::as_str)
             .filter(|s| !s.starts_with('-'));
         let dry_run = args.iter().any(|a| a == "--dry-run");
-        let save_png = args
-            .iter()
-            .position(|a| a == "--save-png")
-            .and_then(|i| args.get(i + 1))
-            .map(std::path::Path::new);
+        let save_png = arg_value(&args, "--save-png").map(std::path::Path::new);
         let code = run_cli_test_print(target, dry_run, save_png);
         return if code == std::process::ExitCode::SUCCESS {
             glib::ExitCode::SUCCESS
@@ -246,37 +437,37 @@ fn main() -> glib::ExitCode {
             glib::ExitCode::FAILURE
         };
     }
+    if let Some(pos) = args.iter().position(|a| a == "--print-pdf") {
+        let code = run_cli_print_pdf(&args, pos);
+        return if code == std::process::ExitCode::SUCCESS {
+            glib::ExitCode::SUCCESS
+        } else {
+            glib::ExitCode::FAILURE
+        };
+    }
 
-    let app = adw::Application::builder().application_id(APP_ID).build();
+    let app = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
+        .build();
 
     app.connect_startup(|_| {
         window::install_css();
     });
 
-    app.connect_activate(|app| {
-        if let Some(win) = app.active_window() {
-            win.present();
-            return;
+    let win_slot: Rc<RefCell<Option<Rc<window::ImprintWindow>>>> = Rc::new(RefCell::new(None));
+
+    let slot_activate = Rc::clone(&win_slot);
+    app.connect_activate(move |app| {
+        let _ = ensure_window(app, &slot_activate);
+    });
+
+    let slot_open = Rc::clone(&win_slot);
+    app.connect_open(move |app, files, _| {
+        let imprint_win = ensure_window(app, &slot_open);
+        if let Some(path) = files.iter().find_map(gio::File::path) {
+            imprint_win.open_pdf_file(path);
         }
-
-        let imprint_win = window::ImprintWindow::new(app);
-        let win_ref = imprint_win.window.clone();
-
-        let about_action = gio::SimpleAction::new("about", None);
-        about_action.connect_activate(move |_, _| {
-            window::show_about_dialog(&win_ref);
-        });
-        app.add_action(&about_action);
-
-        let win_for_accels = imprint_win.clone();
-        let refresh_action = gio::SimpleAction::new("refresh", None);
-        refresh_action.connect_activate(move |_, _| {
-            win_for_accels.start_discovery();
-        });
-        app.add_action(&refresh_action);
-        app.set_accels_for_action("app.refresh", &["<Primary>r", "F5"]);
-
-        imprint_win.window.present();
     });
 
     app.run()

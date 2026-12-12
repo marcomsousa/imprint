@@ -59,11 +59,30 @@ typedef struct {
     char *urf_supported;
     char *color_modes;
     char *sides_supported;
+    char *sides_default;
     char *print_qualities;
+    char *print_quality_default;
     char *media_types;
+    char *media_type_default;
+    char *media_supported;
+    char *media_ready;
+    char *media_default;
+    char *pwg_raster_types;
+    int copies_max;
+    int supports_create_job;
     ImprintMarker *markers;
     size_t num_markers;
 } ImprintPrinterDetails;
+
+typedef struct {
+    const char *media_name;     /* NULL or empty = auto/default */
+    const char *media_type;     /* NULL or empty = printer default */
+    const char *color_mode;     /* NULL or empty = auto/default */
+    const char *sides;          /* NULL or empty = "one-sided" */
+    int print_quality;          /* 0 = normal (4); 3=draft, 4=normal, 5=high */
+    int resolution_dpi;         /* 0 = auto (prefer 300 or requested) */
+    int copies;                 /* <= 0 treated as 1 */
+} ImprintPrintOptions;
 
 const char *imprint_cups_version(void);
 
@@ -109,10 +128,26 @@ typedef struct {
     char *document_format;
 } ImprintPrintResult;
 
+int imprint_resolve_media_dimensions(
+    const char *media_name,
+    int *width_mm100,
+    int *length_mm100
+);
+
 int imprint_query_raster_config(
     const char *uri,
     const char *fallback_uri,
     int timeout_ms,
+    ImprintRasterConfig *out,
+    char *err_buf,
+    size_t err_buf_len
+);
+
+int imprint_query_raster_config_with_options(
+    const char *uri,
+    const char *fallback_uri,
+    int timeout_ms,
+    const ImprintPrintOptions *opts,
     ImprintRasterConfig *out,
     char *err_buf,
     size_t err_buf_len
@@ -133,6 +168,53 @@ int imprint_encode_raster_page(
 );
 
 void imprint_free_buffer(uint8_t *buf);
+
+typedef struct ImprintRasterStream ImprintRasterStream;
+
+int imprint_raster_stream_new(
+    const ImprintRasterConfig *cfg,
+    const ImprintPrintOptions *opts,
+    unsigned int total_pages,
+    ImprintRasterStream **out,
+    char *err_buf,
+    size_t err_buf_len
+);
+
+int imprint_raster_stream_write_page(
+    ImprintRasterStream *stream,
+    const uint8_t *cairo_xrgb_data,
+    int stride,
+    unsigned int width,
+    unsigned int height,
+    char *err_buf,
+    size_t err_buf_len
+);
+
+int imprint_raster_stream_finish(
+    ImprintRasterStream *stream,
+    uint8_t **out_data,
+    size_t *out_len,
+    char *err_buf,
+    size_t err_buf_len
+);
+
+void imprint_raster_stream_free(ImprintRasterStream *stream);
+
+int imprint_submit_document(
+    const char *uri,
+    const char *fallback_uri,
+    int timeout_ms,
+    const char *job_name,
+    const char *document_format,
+    int supports_create_job,
+    const ImprintPrintOptions *opts,
+    const ImprintRasterConfig *cfg,
+    const uint8_t *doc_data,
+    size_t doc_len,
+    ImprintPrintResult *out,
+    char *err_buf,
+    size_t err_buf_len
+);
 
 int imprint_submit_raster_page(
     const char *uri,

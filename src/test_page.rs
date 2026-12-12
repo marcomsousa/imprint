@@ -12,20 +12,24 @@ pub struct RenderedPage {
 }
 
 impl RenderedPage {
-    pub fn save_png(&self, path: &Path) -> Result<(), CupsError> {
+    pub fn to_texture(&self) -> gdk::MemoryTexture {
         #[cfg(target_endian = "little")]
         let format = gdk::MemoryFormat::B8g8r8x8;
         #[cfg(target_endian = "big")]
         let format = gdk::MemoryFormat::X8r8g8b8;
 
         let bytes = glib::Bytes::from(&self.data);
-        let texture = gdk::MemoryTexture::new(
+        gdk::MemoryTexture::new(
             self.width as i32,
             self.height as i32,
             format,
             &bytes,
             self.stride as usize,
-        );
+        )
+    }
+
+    pub fn save_png(&self, path: &Path) -> Result<(), CupsError> {
+        let texture = self.to_texture();
         texture.save_to_png(path).map_err(|e| CupsError {
             message: format!("Failed saving test page PNG to {}: {e}", path.display()),
         })
@@ -571,8 +575,17 @@ mod tests {
             urf_supported: None,
             color_modes: Some("color, monochrome".to_string()),
             sides_supported: Some("one-sided".to_string()),
+            sides_default: Some("one-sided".to_string()),
             print_qualities: Some("normal".to_string()),
+            print_quality_default: Some("normal".to_string()),
             media_types: Some("stationery".to_string()),
+            media_type_default: Some("stationery".to_string()),
+            media_supported: Some("iso_a4_210x297mm, na_letter_8.5x11in".to_string()),
+            media_ready: Some("iso_a4_210x297mm".to_string()),
+            media_default: Some("iso_a4_210x297mm".to_string()),
+            pwg_raster_types: Some("srgb_8, sgray_8".to_string()),
+            copies_max: 99,
+            supports_create_job: true,
             markers: vec![
                 MarkerInfo {
                     name: "Black".to_string(),

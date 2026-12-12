@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+### Added
+- **PDF printing & multi-page raster streaming:** Added `csrc/pdf_shim.c` (`poppler-glib` via bundled `poppler 26.12.0` and `poppler-data 0.4.12` in Flatpak) and `src/pdf.rs` to open PDFs, parse page ranges, and stream multi-page PWG Raster (`image/pwg-raster`), Apple Raster (`image/urf`), or direct `application/pdf` jobs over IPP (`Create-Job`/`Send-Document` with `Print-Job` fallback).
+- **Interactive Print Preview & dynamic IPP Printer Options dialog (`src/print_dialog.rs`):** Live paginated preview canvas with page navigation, zoom/fit controls, monochrome visual preview, and printer-driven controls for copies, custom page ranges, color mode, two-sided printing, paper size, media type, print quality, DPI resolution, orientation (`auto`, `portrait`, `landscape`), and scaling (`fit`, `actual size`, `fill`).
+- **Portal file selection, Drag & Drop, and desktop integration:** Added **Print PDF…** (`Ctrl+O` / `Ctrl+P`, `GtkFileDialog` via `xdg-desktop-portal`), `.pdf` drag-and-drop onto the window, `HANDLES_OPEN` + `MimeType=application/pdf;` desktop integration, and CLI `--print-pdf <ip-or-uri> <file.pdf>` (with `--dry-run` and `--save-preview-png`).
+- **Expanded mock IPP & unit test coverage:** Added multi-page PWG Raster / Apple Raster streaming and PDF page-range unit tests plus 4 PDF checks (`[7/10]`–`[10/10]`) in `tests/mock_ipp_test.sh`.
+
+### Changed
+- Generalized `README.md` upstream library branding to `libcups 3.0` and documented `main` branch PR/CI protection rules in `AGENTS.md`.
+
 ## [0.2.4] - 2026-12-12
 
 ### Changed
@@ -55,7 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Headless CLI verification modes**: `--discover-cli` and `--probe <uri>`.
 - Local offline Flatpak development manifest (`io.github.marcomsousa.Imprint.yml`) and deterministic Cargo vendor source generator (`build-aux/gen-cargo-sources.py`).
 
-[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/marcomsousa/imprint/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/marcomsousa/imprint/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/marcomsousa/imprint/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/marcomsousa/imprint/compare/v0.2.1...v0.2.2

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -11,6 +12,7 @@ use crate::cups::{
     self, DiscoveredPrinter, PrinterDetails, PrinterState, best_raster_capability,
     normalize_manual_uri,
 };
+use crate::print_dialog::{self, PrintablePrinter};
 
 const APP_ID: &str = "io.github.marcomsousa.Imprint";
 
@@ -32,10 +34,12 @@ pub struct ImprintWindow {
     error_page: adw::StatusPage,
     refresh_button: gtk::Button,
     reprobe_button: gtk::Button,
+    print_pdf_button: gtk::Button,
     test_print_button: gtk::Button,
     test_print_content: adw::ButtonContent,
     printers: Rc<RefCell<Vec<PrinterEntry>>>,
     selected_index: Rc<RefCell<Option<usize>>>,
+    pending_pdf: Rc<RefCell<Option<PathBuf>>>,
     discovering: Rc<RefCell<bool>>,
     printing: Rc<RefCell<bool>>,
 }
@@ -63,6 +67,7 @@ impl ImprintWindow {
             .build();
 
         let menu = gio::Menu::new();
+        menu.append(Some("Open PDF…"), Some("app.open-pdf"));
         menu.append(Some("About Imprint"), Some("app.about"));
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
@@ -136,13 +141,22 @@ impl ImprintWindow {
 
         // Detail header & stack
         let detail_header = adw::HeaderBar::new();
+        let print_pdf_content = adw::ButtonContent::builder()
+            .icon_name("document-print-symbolic")
+            .label("Print PDF…")
+            .build();
+        let print_pdf_button = gtk::Button::builder()
+            .child(&print_pdf_content)
+            .css_classes(["suggested-action"])
+            .tooltip_text("Open a PDF file with Print Preview and printer options")
+            .visible(false)
+            .build();
         let test_print_content = adw::ButtonContent::builder()
             .icon_name("io.github.marcomsousa.Imprint-symbolic")
             .label("Test Print")
             .build();
         let test_print_button = gtk::Button::builder()
             .child(&test_print_content)
-            .css_classes(["suggested-action"])
             .tooltip_text("Print a driverless IPP test page")
             .visible(false)
             .build();
@@ -151,6 +165,7 @@ impl ImprintWindow {
             .tooltip_text("Refresh printer IPP attributes")
             .visible(false)
             .build();
+        detail_header.pack_end(&print_pdf_button);
         detail_header.pack_end(&test_print_button);
         detail_header.pack_end(&reprobe_button);
 
@@ -234,15 +249,18 @@ impl ImprintWindow {
             error_page,
             refresh_button,
             reprobe_button,
+            print_pdf_button,
             test_print_button,
             test_print_content,
             printers: Rc::new(RefCell::new(Vec::new())),
             selected_index: Rc::new(RefCell::new(None)),
+            pending_pdf: Rc::new(RefCell::new(None)),
             discovering: Rc::new(RefCell::new(false)),
             printing: Rc::new(RefCell::new(false)),
         });
 
         state.wire_signals(&add_button, &empty_retry_btn, &empty_add_btn, &error_retry_btn);
+        state.wire_drop_target();
         state.start_discovery();
         state
     }
@@ -279,6 +297,11 @@ impl ImprintWindow {
             if let Some(idx) = *this.selected_index.borrow() {
                 this.probe_printer_at(idx, true);
             }
+        });
+
+        let this = Rc::clone(self);
+        self.print_pdf_button.connect_clicked(move |_| {
+            this.choose_and_print_pdf();
         });
 
         let this = Rc::clone(self);
@@ -377,6 +400,7 @@ impl ImprintWindow {
                 if self.printers.borrow().is_empty() {
                     self.sidebar_stack.set_visible_child_name("empty");
                 }
+                self.print_pdf_button.set_visible(false);
                 self.test_print_button.set_visible(false);
                 self.error_page.set_title("Network Discovery Error");
                 self.error_page.set_description(Some(&err.message));
@@ -395,6 +419,7 @@ impl ImprintWindow {
             self.sidebar_stack.set_visible_child_name("empty");
             self.detail_stack.set_visible_child_name("placeholder");
             self.reprobe_button.set_visible(false);
+            self.print_pdf_button.set_visible(false);
             self.test_print_button.set_visible(false);
             *self.selected_index.borrow_mut() = None;
             return;
@@ -475,6 +500,7 @@ impl ImprintWindow {
 
         self.detail_stack.set_visible_child_name("loading");
         self.reprobe_button.set_sensitive(false);
+        self.print_pdf_button.set_visible(false);
         self.test_print_button.set_visible(false);
 
         let uri = discovered.uri.clone();
@@ -498,9 +524,13 @@ impl ImprintWindow {
                         if *this.selected_index.borrow() == Some(idx) {
                             this.render_details(&discovered, &details);
                         }
+                        if let Some(pending_path) = this.pending_pdf.borrow_mut().take() {
+                            this.open_pdf_file(pending_path);
+                        }
                     }
                     Err(err) => {
                         if *this.selected_index.borrow() == Some(idx) {
+                            this.print_pdf_button.set_visible(false);
                             this.test_print_button.set_visible(false);
                             this.error_page.set_title("Could Not Reach Printer");
                             this.error_page.set_description(Some(&format!(
@@ -702,6 +732,15 @@ impl ImprintWindow {
         self.detail_stack.set_visible_child_name("details");
 
         let raster_supported = cups::supports_driverless_raster(details);
+        let pdf_supported = details.supports_pdf_printing();
+        self.print_pdf_button.set_visible(true);
+        self.print_pdf_button
+            .set_sensitive(!*self.printing.borrow() && pdf_supported);
+        self.print_pdf_button.set_tooltip_text(Some(if pdf_supported {
+            "Open a PDF file with Print Preview and printer options"
+        } else {
+            "Printer does not advertise application/pdf, image/pwg-raster, or image/urf"
+        }));
         self.test_print_button.set_visible(true);
         self.test_print_button
             .set_sensitive(!*self.printing.borrow() && raster_supported);
@@ -710,6 +749,104 @@ impl ImprintWindow {
         } else {
             "Printer does not advertise image/pwg-raster or image/urf"
         }));
+    }
+
+    pub fn choose_and_print_pdf(self: &Rc<Self>) {
+        let pdf_filter = gtk::FileFilter::new();
+        pdf_filter.set_name(Some("PDF Documents"));
+        pdf_filter.add_mime_type("application/pdf");
+        pdf_filter.add_pattern("*.pdf");
+
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&pdf_filter);
+
+        let dialog = gtk::FileDialog::builder()
+            .title("Print PDF Document")
+            .accept_label("Preview & Print")
+            .modal(true)
+            .filters(&filters)
+            .default_filter(&pdf_filter)
+            .build();
+
+        let this = Rc::clone(self);
+        dialog.open(Some(&self.window), gio::Cancellable::NONE, move |result| {
+            if let Ok(file) = result
+                && let Some(path) = file.path()
+            {
+                this.open_pdf_file(path);
+            }
+        });
+    }
+
+    pub fn open_pdf_file(self: &Rc<Self>, path: PathBuf) {
+        let selected = *self.selected_index.borrow();
+        let printers_guard = self.printers.borrow();
+
+        let mut printable = Vec::new();
+        let mut initial_pos = 0usize;
+        for (idx, entry) in printers_guard.iter().enumerate() {
+            if let Some(details) = &entry.details
+                && details.supports_pdf_printing()
+            {
+                if Some(idx) == selected {
+                    initial_pos = printable.len();
+                }
+                printable.push(PrintablePrinter {
+                    discovered: entry.discovered.clone(),
+                    details: details.clone(),
+                });
+            }
+        }
+        let has_any_discovered = !printers_guard.is_empty();
+        drop(printers_guard);
+
+        if printable.is_empty() {
+            if *self.discovering.borrow() || has_any_discovered {
+                *self.pending_pdf.borrow_mut() = Some(path);
+                let toast = adw::Toast::new("Waiting for printer capabilities before opening PDF…");
+                toast.set_timeout(3);
+                self.toast_overlay.add_toast(toast);
+            } else {
+                let toast = adw::Toast::new("Discover or add a PDF-capable IPP printer first.");
+                toast.set_timeout(4);
+                self.toast_overlay.add_toast(toast);
+            }
+            return;
+        }
+
+        print_dialog::show_print_dialog(
+            &self.window,
+            &self.toast_overlay,
+            path,
+            printable,
+            initial_pos,
+        );
+    }
+
+    fn wire_drop_target(self: &Rc<Self>) {
+        let target = gtk::DropTarget::new(gio::File::static_type(), gdk::DragAction::COPY);
+        let this = Rc::clone(self);
+        target.connect_drop(move |_, value, _, _| {
+            let Ok(file) = value.get::<gio::File>() else {
+                return false;
+            };
+            let Some(path) = file.path() else {
+                return false;
+            };
+            let is_pdf = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+            if !is_pdf {
+                let toast = adw::Toast::new("Drop a .pdf file to preview and print.");
+                toast.set_timeout(3);
+                this.toast_overlay.add_toast(toast);
+                return false;
+            }
+            this.open_pdf_file(path);
+            true
+        });
+        self.toast_overlay.add_controller(target);
     }
 
     fn confirm_test_print(self: &Rc<Self>, idx: usize) {
@@ -1158,6 +1295,16 @@ pub fn install_css() {
         .property-mono label.subtitle {
             font-family: monospace;
             font-size: 0.92em;
+        }
+        .preview-canvas {
+            background-color: alpha(@window_fg_color, 0.05);
+            padding: 20px;
+        }
+        .preview-sheet {
+            background-color: #ffffff;
+            border-radius: 4px;
+            border: 1px solid alpha(@window_fg_color, 0.16);
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
         }
         ",
     );

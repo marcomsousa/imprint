@@ -32,6 +32,7 @@ jobs:
             'pkgconfig(gtk4)' 'pkgconfig(libadwaita-1)' \
             'pkgconfig(avahi-client)' 'pkgconfig(gnutls)' \
             'pkgconfig(dbus-1)' 'pkgconfig(zlib)' \
+            avahi dbus-daemon \
             appstream desktop-file-utils curl tar gzip git file python3
 
       - name: Checkout repository
@@ -83,7 +84,13 @@ jobs:
         run: cargo build --release --verbose
 
       - name: Run mock IPP integration tests (ippeveprinter)
-        run: ./tests/mock_ipp_test.sh ./target/release/imprint
+        run: |
+          mkdir -p /run/dbus
+          dbus-uuidgen --ensure
+          dbus-daemon --system --fork
+          avahi-daemon --daemonize --no-rlimits --no-drop-root --no-chroot
+          avahi-daemon -c
+          ./tests/mock_ipp_test.sh ./target/release/imprint
 
       - name: Validate AppStream MetaInfo and Desktop entry
         run: |

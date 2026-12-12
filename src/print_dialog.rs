@@ -12,6 +12,7 @@ use crate::cups::{
     self, CupsError, DiscoveredPrinter, MediaChoice, PageOrientation, PageScaling,
     PrintJobOptions, PrinterDetails,
 };
+use crate::i18n::{ntr_fmt, tr, tr_fmt};
 use crate::pdf::{self, PdfDocument, PdfPrintSummary};
 
 #[derive(Clone)]
@@ -85,7 +86,7 @@ pub fn show_print_dialog(
     let doc = match PdfDocument::open(&pdf_path) {
         Ok(d) => Arc::new(Mutex::new(d)),
         Err(err) => {
-            show_error_dialog(parent, "Could Not Open PDF", &err.message);
+            show_error_dialog(parent, &tr("Could Not Open PDF"), &err.message);
             return;
         }
     };
@@ -113,16 +114,27 @@ pub fn show_print_dialog(
         .content_height(680)
         .build();
 
+    let total_pdf_pages_str = total_pdf_pages.to_string();
     let header = adw::HeaderBar::new();
     let title_widget = adw::WindowTitle::builder()
         .title(&display_title)
-        .subtitle(format!("{total_pdf_pages} page{}", if total_pdf_pages == 1 { "" } else { "s" }))
+        .subtitle(ntr_fmt(
+            "{count} page",
+            "{count} pages",
+            total_pdf_pages as u64,
+            &[("count", &total_pdf_pages_str)],
+        ))
         .build();
     header.set_title_widget(Some(&title_widget));
 
-    let cancel_btn = gtk::Button::builder().label("Cancel").build();
+    let cancel_btn = gtk::Button::builder().label(tr("Cancel")).build();
     let print_btn = gtk::Button::builder()
-        .label(format!("Print ({total_pdf_pages})"))
+        .label(ntr_fmt(
+            "Print ({count} page)",
+            "Print ({count} pages)",
+            total_pdf_pages as u64,
+            &[("count", &total_pdf_pages_str)],
+        ))
         .css_classes(["suggested-action"])
         .build();
     header.pack_start(&cancel_btn);
@@ -195,31 +207,34 @@ pub fn show_print_dialog(
 
     let prev_btn = gtk::Button::builder()
         .icon_name("go-previous-symbolic")
-        .tooltip_text("Previous page")
+        .tooltip_text(tr("Previous page"))
         .build();
     let next_btn = gtk::Button::builder()
         .icon_name("go-next-symbolic")
-        .tooltip_text("Next page")
+        .tooltip_text(tr("Next page"))
         .build();
     let page_label = gtk::Label::builder()
-        .label("Page 1 of 1")
+        .label(tr_fmt(
+            "Page {pos} of {total}",
+            &[("pos", "1"), ("total", "1")],
+        ))
         .width_chars(18)
         .xalign(0.5)
         .build();
 
     let zoom_out_btn = gtk::Button::builder()
         .icon_name("zoom-out-symbolic")
-        .tooltip_text("Zoom out")
+        .tooltip_text(tr("Zoom out"))
         .build();
     let zoom_fit_btn = gtk::Button::builder()
-        .label("Fit")
-        .tooltip_text("Reset zoom (Fit to page)")
+        .label(tr("Fit"))
+        .tooltip_text(tr("Reset zoom (Fit to page)"))
         .width_request(56)
         .css_classes(["numeric"])
         .build();
     let zoom_in_btn = gtk::Button::builder()
         .icon_name("zoom-in-symbolic")
-        .tooltip_text("Zoom in")
+        .tooltip_text(tr("Zoom in"))
         .build();
 
     let nav_box = gtk::Box::builder()
@@ -580,7 +595,7 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
 
     // 1. Destination Printer
     let printer_group = adw::PreferencesGroup::builder()
-        .title("Printer")
+        .title(tr("Printer"))
         .build();
     if state.printers.len() > 1 {
         let printer_labels: Vec<String> = state
@@ -594,7 +609,7 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
                     .to_string()
             })
             .collect();
-        let printer_row = build_combo_row("Destination", &printer_labels, active_idx);
+        let printer_row = build_combo_row(&tr("Destination"), &printer_labels, active_idx);
         let st = Rc::clone(state);
         printer_row.connect_selected_notify(move |row| {
             if st.rebuilding_options.get() {
@@ -633,12 +648,12 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
     prefs.add(&printer_group);
 
     // 2. Job Settings (Copies & Page Range)
-    let job_group = adw::PreferencesGroup::builder().title("Job").build();
+    let job_group = adw::PreferencesGroup::builder().title(tr("Job")).build();
 
     let max_copies = effective_max_copies(details) as f64;
     let adj = gtk::Adjustment::new(opts.copies.clamp(1, max_copies as i32) as f64, 1.0, max_copies, 1.0, 5.0, 0.0);
     let copies_row = adw::SpinRow::builder()
-        .title("Copies")
+        .title(tr("Copies"))
         .adjustment(&adj)
         .digits(0)
         .build();
@@ -654,12 +669,12 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
 
     let is_custom_range = !opts.page_range.trim().is_empty();
     let page_mode_row = build_combo_row(
-        "Pages",
-        &["All Pages".to_string(), "Custom Range".to_string()],
+        &tr("Pages"),
+        &[tr("All Pages"), tr("Custom Range")],
         if is_custom_range { 1 } else { 0 },
     );
     let range_entry = adw::EntryRow::builder()
-        .title("Page Range (e.g. 1-3, 5)")
+        .title(tr("Page Range (e.g. 1-3, 5)"))
         .visible(is_custom_range)
         .build();
     range_entry.set_text(&opts.page_range);
@@ -709,20 +724,20 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
 
     // 3. Printer IPP Options
     let printer_opts_group = adw::PreferencesGroup::builder()
-        .title("Printer Options")
-        .description("Live options advertised by the printer over IPP")
+        .title(tr("Printer Options"))
+        .description(tr("Live options advertised by the printer over IPP"))
         .build();
 
     let color_labels: Vec<String> = color_choices
         .iter()
-        .map(|c| cups::friendly_option_label(c))
+        .map(|c| cups::friendly_option_ui_label(c))
         .collect();
     let color_sel = opts
         .color_mode
         .as_deref()
         .and_then(|c| color_choices.iter().position(|x| x.eq_ignore_ascii_case(c)))
         .unwrap_or(0);
-    let color_row = build_combo_row("Color Mode", &color_labels, color_sel);
+    let color_row = build_combo_row(&tr("Color Mode"), &color_labels, color_sel);
     let st = Rc::clone(state);
     color_row.connect_selected_notify(move |row| {
         if st.rebuilding_options.get() {
@@ -739,14 +754,14 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
 
     let sides_labels: Vec<String> = sides_choices
         .iter()
-        .map(|s| cups::friendly_option_label(s))
+        .map(|s| cups::friendly_option_ui_label(s))
         .collect();
     let sides_sel = opts
         .sides
         .as_deref()
         .and_then(|s| sides_choices.iter().position(|x| x.eq_ignore_ascii_case(s)))
         .unwrap_or(0);
-    let sides_row = build_combo_row("Two-Sided", &sides_labels, sides_sel);
+    let sides_row = build_combo_row(&tr("Two-Sided"), &sides_labels, sides_sel);
     sides_row.set_sensitive(sides_choices.len() > 1);
     let st = Rc::clone(state);
     sides_row.connect_selected_notify(move |row| {
@@ -764,10 +779,11 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
     let media_labels: Vec<String> = media_choices
         .iter()
         .map(|m| {
+            let media_ui = cups::friendly_media_ui_label(&m.keyword);
             if m.is_ready {
-                format!("{} (Loaded)", m.label)
+                tr_fmt("{media} (Loaded)", &[("media", &media_ui)])
             } else {
-                m.label.clone()
+                media_ui
             }
         })
         .collect();
@@ -776,7 +792,7 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
         .as_deref()
         .and_then(|kw| media_choices.iter().position(|m| m.keyword.eq_ignore_ascii_case(kw)))
         .unwrap_or(0);
-    let media_row = build_combo_row("Paper Size", &media_labels, media_sel);
+    let media_row = build_combo_row(&tr("Paper Size"), &media_labels, media_sel);
     let st = Rc::clone(state);
     media_row.connect_selected_notify(move |row| {
         if st.rebuilding_options.get() {
@@ -794,14 +810,14 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
     if !media_type_choices.is_empty() {
         let mt_labels: Vec<String> = media_type_choices
             .iter()
-            .map(|t| cups::friendly_option_label(t))
+            .map(|t| cups::friendly_option_ui_label(t))
             .collect();
         let mt_sel = opts
             .media_type
             .as_deref()
             .and_then(|t| media_type_choices.iter().position(|x| x.eq_ignore_ascii_case(t)))
             .unwrap_or(0);
-        let mt_row = build_combo_row("Media Type", &mt_labels, mt_sel);
+        let mt_row = build_combo_row(&tr("Media Type"), &mt_labels, mt_sel);
         let st = Rc::clone(state);
         mt_row.connect_selected_notify(move |row| {
             if st.rebuilding_options.get() {
@@ -817,14 +833,14 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
 
     let qual_labels: Vec<String> = quality_choices
         .iter()
-        .map(|q| cups::friendly_option_label(q))
+        .map(|q| cups::friendly_option_ui_label(q))
         .collect();
     let qual_sel = opts
         .print_quality
         .as_deref()
         .and_then(|q| quality_choices.iter().position(|x| x.eq_ignore_ascii_case(q)))
         .unwrap_or(0);
-    let qual_row = build_combo_row("Print Quality", &qual_labels, qual_sel);
+    let qual_row = build_combo_row(&tr("Print Quality"), &qual_labels, qual_sel);
     qual_row.set_sensitive(quality_choices.len() > 1);
     let st = Rc::clone(state);
     qual_row.connect_selected_notify(move |row| {
@@ -838,12 +854,15 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
     });
     printer_opts_group.add(&qual_row);
 
-    let dpi_labels: Vec<String> = dpi_choices.iter().map(|d| format!("{d} dpi")).collect();
+    let dpi_labels: Vec<String> = dpi_choices
+        .iter()
+        .map(|d| tr_fmt("{dpi} dpi", &[("dpi", &d.to_string())]))
+        .collect();
     let dpi_sel = opts
         .resolution_dpi
         .and_then(|d| dpi_choices.iter().position(|&x| x == d))
         .unwrap_or(0);
-    let dpi_row = build_combo_row("Resolution", &dpi_labels, dpi_sel);
+    let dpi_row = build_combo_row(&tr("Resolution"), &dpi_labels, dpi_sel);
     dpi_row.set_sensitive(dpi_choices.len() > 1);
     let st = Rc::clone(state);
     dpi_row.connect_selected_notify(move |row| {
@@ -861,12 +880,12 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
     prefs.add(&printer_opts_group);
 
     // 4. Layout (Orientation & Scaling)
-    let layout_group = adw::PreferencesGroup::builder().title("Layout").build();
+    let layout_group = adw::PreferencesGroup::builder().title(tr("Layout")).build();
 
     let orients = [PageOrientation::Auto, PageOrientation::Portrait, PageOrientation::Landscape];
-    let orient_labels: Vec<String> = orients.iter().map(|o| o.label().to_string()).collect();
+    let orient_labels: Vec<String> = orients.iter().map(|o| o.ui_label().to_string()).collect();
     let orient_sel = orients.iter().position(|&o| o == opts.orientation).unwrap_or(0);
-    let orient_row = build_combo_row("Orientation", &orient_labels, orient_sel);
+    let orient_row = build_combo_row(&tr("Orientation"), &orient_labels, orient_sel);
     let st = Rc::clone(state);
     orient_row.connect_selected_notify(move |row| {
         if st.rebuilding_options.get() {
@@ -879,9 +898,9 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
     layout_group.add(&orient_row);
 
     let scalings = [PageScaling::FitToPage, PageScaling::ActualSize, PageScaling::FillPage];
-    let scale_labels: Vec<String> = scalings.iter().map(|s| s.label().to_string()).collect();
+    let scale_labels: Vec<String> = scalings.iter().map(|s| s.ui_label().to_string()).collect();
     let scale_sel = scalings.iter().position(|&s| s == opts.scaling).unwrap_or(0);
-    let scale_row = build_combo_row("Scaling", &scale_labels, scale_sel);
+    let scale_row = build_combo_row(&tr("Scaling"), &scale_labels, scale_sel);
     let st = Rc::clone(state);
     scale_row.connect_selected_notify(move |row| {
         if st.rebuilding_options.get() {
@@ -926,12 +945,24 @@ fn active_sheet_dimensions(state: &PrintDialogState) -> (i32, i32, String) {
     if let Some(kw) = media_kw.as_deref()
         && let Some(m) = choices.iter().find(|c| c.keyword.eq_ignore_ascii_case(kw))
     {
-        return (m.width_mm100, m.length_mm100, m.label.clone());
+        return (
+            m.width_mm100,
+            m.length_mm100,
+            cups::friendly_media_ui_label(&m.keyword),
+        );
     }
     if let Some(first) = choices.first() {
-        return (first.width_mm100, first.length_mm100, first.label.clone());
+        return (
+            first.width_mm100,
+            first.length_mm100,
+            cups::friendly_media_ui_label(&first.keyword),
+        );
     }
-    (21000, 29700, "A4 (210 × 297 mm)".to_string())
+    (
+        21000,
+        29700,
+        cups::friendly_media_ui_label("iso_a4_210x297mm"),
+    )
 }
 
 fn update_nav_and_summary(state: &Rc<PrintDialogState>) {
@@ -941,16 +972,29 @@ fn update_nav_and_summary(state: &Rc<PrintDialogState>) {
     state.preview_pos.set(pos);
 
     if count == 0 {
-        state.page_label.set_label("No pages");
+        state.page_label.set_label(&tr("No pages"));
         state.prev_btn.set_sensitive(false);
         state.next_btn.set_sensitive(false);
         state.print_btn.set_sensitive(false);
     } else {
         let pdf_page_1 = selected[pos] + 1;
+        let pos_str = (pos + 1).to_string();
+        let count_str = count.to_string();
+        let pdf_page_str = pdf_page_1.to_string();
         let label = if count == state.total_pdf_pages && pdf_page_1 == pos + 1 {
-            format!("Page {} of {count}", pos + 1)
+            tr_fmt(
+                "Page {pos} of {total}",
+                &[("pos", &pos_str), ("total", &count_str)],
+            )
         } else {
-            format!("Page {} of {count} (PDF p. {pdf_page_1})", pos + 1)
+            tr_fmt(
+                "Page {pos} of {total} (PDF p. {pdf_page})",
+                &[
+                    ("pos", &pos_str),
+                    ("total", &count_str),
+                    ("pdf_page", &pdf_page_str),
+                ],
+            )
         };
         state.page_label.set_label(&label);
         state.prev_btn.set_sensitive(pos > 0);
@@ -962,9 +1006,12 @@ fn update_nav_and_summary(state: &Rc<PrintDialogState>) {
     let copies = opts.copies.max(1) as usize;
     let total_sheets = count * copies;
     if !state.printing.get() {
-        state.print_btn.set_label(&format!(
-            "Print ({total_sheets} page{})",
-            if total_sheets == 1 { "" } else { "s" }
+        let total_sheets_str = total_sheets.to_string();
+        state.print_btn.set_label(&ntr_fmt(
+            "Print ({count} page)",
+            "Print ({count} pages)",
+            total_sheets as u64,
+            &[("count", &total_sheets_str)],
         ));
     }
 
@@ -975,26 +1022,33 @@ fn update_nav_and_summary(state: &Rc<PrintDialogState>) {
         .as_deref()
         .is_some_and(|f| f.to_ascii_lowercase().contains("image/pwg-raster"))
     {
-        "PWG Raster"
+        "PWG Raster".to_string()
     } else if details
         .document_formats
         .as_deref()
         .is_some_and(|f| f.to_ascii_lowercase().contains("image/urf"))
     {
-        "Apple Raster (URF)"
+        "Apple Raster (URF)".to_string()
     } else {
-        "Direct PDF"
+        tr("Direct PDF")
     };
     let dpi = opts.resolution_dpi.unwrap_or(300);
+    let dpi_str = dpi.to_string();
     let (_, _, media_label) = active_sheet_dimensions(state);
     let color_label = opts
         .color_mode
         .as_deref()
-        .map(cups::friendly_option_label)
-        .unwrap_or_else(|| "Auto".to_string());
+        .map(cups::friendly_option_ui_label)
+        .unwrap_or_else(|| cups::friendly_option_ui_label("auto"));
 
-    state.summary_label.set_label(&format!(
-        "{path_label} · {dpi} dpi · {media_label} · {color_label}"
+    state.summary_label.set_label(&tr_fmt(
+        "{path} · {dpi} dpi · {media} · {color}",
+        &[
+            ("path", &path_label),
+            ("dpi", &dpi_str),
+            ("media", &media_label),
+            ("color", &color_label),
+        ],
     ));
 }
 
@@ -1023,7 +1077,7 @@ fn apply_zoom(state: &Rc<PrintDialogState>) {
             state.picture.set_content_fit(gtk::ContentFit::Fill);
             state.picture.set_can_shrink(true);
             state.picture.set_size_request(-1, -1);
-            state.zoom_fit_btn.set_label("Fit");
+            state.zoom_fit_btn.set_label(&tr("Fit"));
             state.preview_viewport.set_cursor_from_name(None);
         }
         ZoomState::Scale(factor) => {
@@ -1113,9 +1167,9 @@ fn start_pdf_print(state: &Rc<PrintDialogState>) {
     state.print_btn.set_sensitive(false);
     state.cancel_btn.set_sensitive(false);
     state.options_container.set_sensitive(false);
-    state.print_btn.set_label("Printing…");
+    state.print_btn.set_label(&tr("Printing…"));
     state.progress_bar.set_fraction(0.0);
-    state.progress_label.set_label("Preparing print job…");
+    state.progress_label.set_label(&tr("Preparing print job…"));
     state.progress_box.set_visible(true);
 
     let idx = *state.active_printer_idx.borrow();
@@ -1167,29 +1221,42 @@ fn start_pdf_print(state: &Rc<PrintDialogState>) {
                         0.0
                     };
                     st.progress_bar.set_fraction(frac);
-                    st.progress_label.set_label(&format!(
-                        "Rendering page {step} of {total}…"
+                    st.progress_label.set_label(&tr_fmt(
+                        "Rendering page {step} of {total}…",
+                        &[("step", &step.to_string()), ("total", &total.to_string())],
                     ));
                 }
                 Ok(PrintMsg::Done(result)) => {
                     st.printing.set(false);
                     match result {
                         Ok(summary) => {
+                            let sheets_str = summary.total_sheets.to_string();
                             let msg = if dry_run {
-                                format!(
-                                    "Dry-run OK for \"{file_name}\" ({} page{} · {} · no job sent)",
-                                    summary.total_sheets,
-                                    if summary.total_sheets == 1 { "" } else { "s" },
-                                    summary.result.document_format
+                                ntr_fmt(
+                                    "Dry-run OK for \"{file}\" ({count} page · {format} · no job sent)",
+                                    "Dry-run OK for \"{file}\" ({count} pages · {format} · no job sent)",
+                                    summary.total_sheets as u64,
+                                    &[
+                                        ("file", &file_name),
+                                        ("count", &sheets_str),
+                                        ("format", &summary.result.document_format),
+                                    ],
                                 )
                             } else {
-                                format!(
-                                    "Sent \"{file_name}\" to {printer_name} (Job #{} · {} page{} · {} {} dpi)",
-                                    summary.result.job_id,
-                                    summary.total_sheets,
-                                    if summary.total_sheets == 1 { "" } else { "s" },
-                                    summary.result.document_format,
-                                    summary.result.raster_config.xdpi
+                                let job_str = summary.result.job_id.to_string();
+                                let dpi_str = summary.result.raster_config.xdpi.to_string();
+                                ntr_fmt(
+                                    "Sent \"{file}\" to {printer} (Job #{job} · {count} page · {format} {dpi} dpi)",
+                                    "Sent \"{file}\" to {printer} (Job #{job} · {count} pages · {format} {dpi} dpi)",
+                                    summary.total_sheets as u64,
+                                    &[
+                                        ("file", &file_name),
+                                        ("printer", &printer_name),
+                                        ("job", &job_str),
+                                        ("count", &sheets_str),
+                                        ("format", &summary.result.document_format),
+                                        ("dpi", &dpi_str),
+                                    ],
                                 )
                             };
                             st.dialog.close();
@@ -1202,7 +1269,7 @@ fn start_pdf_print(state: &Rc<PrintDialogState>) {
                             st.cancel_btn.set_sensitive(true);
                             st.options_container.set_sensitive(true);
                             update_nav_and_summary(&st);
-                            show_error_dialog(&st.parent_window, "PDF Print Failed", &err.message);
+                            show_error_dialog(&st.parent_window, &tr("PDF Print Failed"), &err.message);
                         }
                     }
                     return glib::ControlFlow::Break;
@@ -1226,7 +1293,7 @@ fn show_error_dialog(parent: &adw::ApplicationWindow, heading: &str, body: &str)
         .heading(heading)
         .body(body)
         .build();
-    err_dialog.add_response("close", "OK");
+    err_dialog.add_response("close", &tr("OK"));
     err_dialog.set_default_response(Some("close"));
     err_dialog.set_close_response("close");
     err_dialog.present(Some(parent));

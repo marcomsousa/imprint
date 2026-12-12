@@ -1,3 +1,4 @@
+use crate::i18n;
 use std::ffi::{CStr, CString};
 use std::fmt;
 use std::os::raw::{c_char, c_int, c_uint};
@@ -277,6 +278,10 @@ impl PrinterState {
             Self::Unknown(_) => "Unknown",
         }
     }
+
+    pub fn ui_label(self) -> String {
+        i18n::tr(self.label())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,6 +372,10 @@ impl PageOrientation {
         }
     }
 
+    pub fn ui_label(self) -> String {
+        i18n::tr(self.label())
+    }
+
     pub fn from_keyword(s: &str) -> Result<Self, CupsError> {
         match s.trim().to_ascii_lowercase().as_str() {
             "auto" => Ok(Self::Auto),
@@ -393,6 +402,10 @@ impl PageScaling {
             Self::ActualSize => "Actual Size (100%)",
             Self::FillPage => "Fill Page",
         }
+    }
+
+    pub fn ui_label(self) -> String {
+        i18n::tr(self.label())
     }
 
     pub fn from_keyword(s: &str) -> Result<Self, CupsError> {
@@ -1287,11 +1300,19 @@ fn split_csv_unique(raw: Option<&str>) -> Vec<String> {
 }
 
 pub fn friendly_media_label(keyword: &str) -> String {
+    friendly_media_label_inner(keyword, false)
+}
+
+pub fn friendly_media_ui_label(keyword: &str) -> String {
+    friendly_media_label_inner(keyword, true)
+}
+
+fn friendly_media_label_inner(keyword: &str, translate: bool) -> String {
     let (w_mm100, l_mm100) = resolve_media_dimensions(keyword)
         .or_else(|| parse_media_suffix_mm100(keyword))
         .unwrap_or((0, 0));
 
-    let base_name = match keyword {
+    let raw_name = match keyword {
         k if k.starts_with("iso_a4_") => "A4",
         k if k.starts_with("iso_a5_") => "A5",
         k if k.starts_with("iso_a3_") => "A3",
@@ -1312,12 +1333,18 @@ pub fn friendly_media_label(keyword: &str) -> String {
         _ => keyword,
     };
 
+    let base_name = if translate && raw_name != keyword {
+        i18n::tr(raw_name)
+    } else {
+        raw_name.to_string()
+    };
+
     if w_mm100 > 0 && l_mm100 > 0 {
         let w_mm = (w_mm100 as f64 / 100.0).round() as i32;
         let l_mm = (l_mm100 as f64 / 100.0).round() as i32;
         format!("{base_name} ({w_mm} × {l_mm} mm)")
     } else {
-        base_name.to_string()
+        base_name
     }
 }
 
@@ -1336,6 +1363,11 @@ fn parse_media_suffix_mm100(keyword: &str) -> Option<(i32, i32)> {
         return Some(((wf * 2540.0).round() as i32, (lf * 2540.0).round() as i32));
     }
     None
+}
+
+pub fn friendly_option_ui_label(value: &str) -> String {
+    let english = friendly_option_label(value);
+    i18n::tr(&english)
 }
 
 pub fn friendly_option_label(value: &str) -> String {
@@ -1619,29 +1651,50 @@ fn ensure_ipp_path(scheme: &str, authority_and_path: &str) -> String {
 }
 
 pub fn best_raster_capability(details: &PrinterDetails) -> String {
+    best_raster_capability_inner(details, false)
+}
+
+pub fn best_raster_capability_ui(details: &PrinterDetails) -> String {
+    best_raster_capability_inner(details, true)
+}
+
+fn best_raster_capability_inner(details: &PrinterDetails, translate: bool) -> String {
     let formats = details.document_formats.as_deref().unwrap_or("");
     let has_pdf = formats.contains("application/pdf");
     let has_pwg = formats.contains("image/pwg-raster");
     let has_urf = formats.contains("image/urf");
     let has_jpeg = formats.contains("image/jpeg");
 
+    let t = |s: &str| {
+        if translate {
+            i18n::tr(s)
+        } else {
+            s.to_string()
+        }
+    };
+
     let mut parts = Vec::new();
     if has_pdf {
-        parts.push("Direct PDF".to_string());
+        parts.push(t("Direct PDF"));
     }
     if has_pwg {
         let pwg_res = details.pwg_resolutions.as_deref().unwrap_or("unknown dpi");
-        parts.push(format!("PWG Raster ({pwg_res})"));
+        let pwg_label = if details.pwg_resolutions.is_none() && translate {
+            i18n::tr("unknown dpi")
+        } else {
+            pwg_res.to_string()
+        };
+        parts.push(format!("PWG Raster ({pwg_label})"));
     }
     if has_urf {
         parts.push("Apple Raster (URF)".to_string());
     }
     if has_jpeg {
-        parts.push("Direct JPEG".to_string());
+        parts.push(t("Direct JPEG"));
     }
 
     if parts.is_empty() {
-        "No standard driverless format advertised".to_string()
+        t("No standard driverless format advertised")
     } else {
         parts.join(" · ")
     }

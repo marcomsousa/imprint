@@ -1079,7 +1079,7 @@ impl ImprintWindow {
             .build();
 
         let desc = gtk::Label::builder()
-            .label("Enter a printer IP address, hostname, or full ipp:// / ipps:// URI.")
+            .label("Enter a printer IP address, hostname, or full ipp:// / ipps:// URI (e.g. 192.168.1.50 or ipps://printer.local:631/ipp/print).")
             .wrap(true)
             .xalign(0.0)
             .css_classes(["dim-label"])
@@ -1094,7 +1094,6 @@ impl ImprintWindow {
             .title("IP Address or URI")
             .activates_default(true)
             .build();
-        entry.set_text("192.168.15.161");
         list.append(&entry);
 
         let err_label = gtk::Label::builder()

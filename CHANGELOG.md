@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Removed the hardcoded local IP address pre-filled in the **Add Printer by IP or URI** dialog and replaced CLI examples in `README.md` with a generic example address.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

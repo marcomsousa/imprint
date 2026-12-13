@@ -78,6 +78,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.5.0" date="2026-12-13">
+      <description>
+        <p>Added contextual printer action menus (Overview &amp; Connection Print PDF button with vertical More menu and sidebar right-click menu), IPP Identify-Printer support, privacy-redacted GitHub-safe diagnostics export (GUI and --diagnostics CLI), updated translations, native Rust mock IPP and GTK4 Broadway headless UI integration test suites, refreshed README screenshots, and hardened Dependabot auto-merge CI.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-13">
       <description>
         <p>Added GNU gettext translations for Spanish, Portuguese, French, and German, password-protected PDF unlocking, persistent manual printers in printers.conf, keyboard shortcuts with an AdwShortcutsDialog reference, updated contributor guidelines, AppStream screenshot metadata, native aarch64 CI verification, and removed the hardcoded Add Printer IP.</p>

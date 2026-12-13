@@ -32,17 +32,13 @@ cargo build --release
 ## Testing Guidelines
 
 1. **Always avoid real physical print jobs during automated tests:** set `IMPRINT_DRY_RUN=1` (or pass `--dry-run` in CLI commands) unless explicitly testing a physical printer you own.
-2. **Run unit tests and linter:**
+2. **Run linter, unit tests, and mock IPP integration tests:**
    ```bash
    cargo clippy --all-targets -- -D warnings
    cargo test --verbose
    ```
-3. **Run the mock IPP integration suite** (requires `ippeveprinter` from `libcups 3.0` and a running `avahi-daemon` / system D-Bus):
-   ```bash
-   ./tests/mock_ipp_test.sh ./target/release/imprint
-   ```
-   This starts ephemeral local `ippeveprinter` instances on `localhost` and verifies discovery/probe, PWG Raster, Apple Raster (URF), multi-page PDF printing, and encrypted PDF unlocking.
-4. **Validate metadata** when touching `.desktop` or AppStream files:
+   When `ippeveprinter` (from `libcups 3.0`) and a running `avahi-daemon` / system D-Bus are available, `tests/mock_ipp.rs` automatically runs as part of `cargo test` (or standalone with `cargo test --test mock_ipp --verbose`). It spawns ephemeral local `ippeveprinter` instances on free `localhost` ports and verifies probe, dry-run guards, PWG Raster, Apple Raster (URF), multi-page PDF printing, and encrypted PDF unlocking. You can also test the optimized release binary via `cargo test --release --test mock_ipp --verbose`.
+3. **Validate metadata** when touching `.desktop` or AppStream files:
    ```bash
    desktop-file-validate data/io.github.marcomsousa.Imprint.desktop
    appstreamcli validate --pedantic --explain data/io.github.marcomsousa.Imprint.metainfo.xml

@@ -11,8 +11,8 @@
 ## Verification
 <!-- List the checks you ran (with IMPRINT_DRY_RUN=1 or mock ippeveprinter where applicable). -->
 - [ ] `cargo clippy --all-targets -- -D warnings`
-- [ ] `cargo test --verbose`
-- [ ] `./tests/mock_ipp_test.sh ./target/release/imprint` (if printing/IPP/PDF code changed)
+- [ ] `cargo test --verbose` (includes `tests/mock_ipp.rs` when `ippeveprinter` is available)
+- [ ] `cargo test --release --test mock_ipp --verbose` (if printing/IPP/PDF code changed)
 - [ ] `desktop-file-validate` & `appstreamcli validate --pedantic` (if `data/` files changed)
 
 ## Checklist

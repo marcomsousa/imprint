@@ -26,7 +26,7 @@ This file documents Imprint’s architecture, build and test commands, technical
 - `src/i18n.rs`: GNU `gettext` bindings (`init`, `tr`, `ntr`, `tr_fmt`, `ntr_fmt`) and catalog completeness/live lookup tests.
 - `csrc/cups3_shim.{h,c}` & `csrc/pdf_shim.{h,c}`: Thread-safe C shims wrapping `libcups 3.0` and `poppler-glib`.
 - `po/`: `LINGUAS`, `imprint.pot` template, and compiled `.po` translation catalogs (`es`, `pt`, `fr`, `de`).
-- `tests/mock_ipp_test.sh`: End-to-end mock IPP integration test harness powered by `libcups` `ippeveprinter` (covers discovery/probe, PWG Raster, Apple Raster URF, multi-page PDF, and password-protected PDF checks).
+- `tests/mock_ipp.rs` & `tests/fixtures/`: Rust end-to-end mock IPP integration tests powered by ephemeral `libcups` `ippeveprinter` instances (covers probe, dry-run guards, PWG Raster, Apple Raster URF, multi-page PDF, and password-protected PDF checks).
 - `.github/`: CI (`x86_64` + `aarch64` Fedora builds + metadata checks), Dependabot, auto-merge, PR template, and tag-triggered Flatpak OSTree/Pages release workflow.
 - `build.rs`: Probes `cups3` and `poppler-glib`, compiles the C shims with `cc`, and compiles `.po` catalogs with `msgfmt --check --strict`.
 - `data/`: `.desktop` entry, AppStream `.metainfo.xml`, `data/screenshots/`, and `hicolor` scalable + symbolic SVG icons.
@@ -42,12 +42,11 @@ This file documents Imprint’s architecture, build and test commands, technical
   ```bash
   python3 build-aux/gen-cargo-sources.py
   ```
-- **Run Rust linter, unit tests, and mock IPP integration suite** (in an environment with `libcups` 3.0, `poppler-glib`, `gettext`, and `ippeveprinter`, or inside the Flatpak SDK build environment):
+- **Run Rust linter, unit tests, and mock IPP integration tests** (in an environment with `libcups` 3.0, `poppler-glib`, `gettext`, and `ippeveprinter`, or inside the Flatpak SDK build environment):
   ```bash
   cargo clippy --all-targets -- -D warnings
   cargo test --verbose
-  cargo build --release --verbose
-  ./tests/mock_ipp_test.sh ./target/release/imprint
+  cargo test --release --test mock_ipp --verbose
   ```
 - **Validate desktop entry and AppStream MetaInfo:**
   ```bash
@@ -83,7 +82,7 @@ This file documents Imprint’s architecture, build and test commands, technical
 5. **Non-blocking UI & Portal Security:** Run all DNS-SD, IPP, and PDF print I/O on background threads (`std::thread::spawn`). Never request `--filesystem=home`; use `GtkFileDialog` (`xdg-desktop-portal`) for local files.
 6. **Icon Theme Portability:** Prefer the bundled `io.github.marcomsousa.Imprint-symbolic` icon over Adwaita-only device icon names (such as `printer-network-symbolic`) that may be missing in host icon themes.
 7. **Persistent Config Integrity (`src/storage.rs`):** Manual printers are stored in `$XDG_CONFIG_HOME/imprint/printers.conf` under `[manual]` / `[manual:<id>]`. Preserve unknown sections/keys (`schema-version` forward compatibility), validate IPP/IPPS URIs on read, and always perform atomic `fsync` + `.bak` writes with `0o700`/`0o600` permissions.
-8. **GNU Gettext & Headless CLI Output (`src/i18n.rs`):** Only initialize `i18n::init()` on the GUI path so CLI subcommands (`--discover-cli`, `--probe`, etc.) keep deterministic English output for scripts and `tests/mock_ipp_test.sh`. Keep pure-English helper methods (`label`, `friendly_option_label`, `friendly_media_label`) alongside `*_ui_label` helpers so unit tests remain thread-safe under parallel execution. Note that `glibc` ignores `LANGUAGE` under `C` / `C.UTF-8` / `POSIX`, so live lookup tests use `LC_ALL=en_US.UTF-8`. Whenever adding or changing UI strings, update `po/imprint.pot` and all `po/<lang>.po` catalogs listed in `po/LINGUAS`.
+8. **GNU Gettext & Headless CLI Output (`src/i18n.rs`):** Only initialize `i18n::init()` on the GUI path so CLI subcommands (`--discover-cli`, `--probe`, etc.) keep deterministic English output for scripts and `tests/mock_ipp.rs`. Keep pure-English helper methods (`label`, `friendly_option_label`, `friendly_media_label`) alongside `*_ui_label` helpers so unit tests remain thread-safe under parallel execution. Note that `glibc` ignores `LANGUAGE` under `C` / `C.UTF-8` / `POSIX`, so live lookup tests use `LC_ALL=en_US.UTF-8`. Whenever adding or changing UI strings, update `po/imprint.pot` and all `po/<lang>.po` catalogs listed in `po/LINGUAS`.
 
 ## Git, PR & Flathub Rules
 

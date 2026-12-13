@@ -1,35 +1,137 @@
 name: Dependabot Auto-Merge
 
+# Uses workflow_run (after CI succeeds) instead of pull_request_target so
+# GitHub's default policy blocking pull_request_target on public repositories
+# remains enforced, no untrusted PR code is ever checked out, and no
+# startup_failure runs occur on regular pull requests.
 on:
-  pull_request_target:
+  workflow_run:
+    workflows: ["CI"]
     types:
-      - opened
-      - synchronize
-      - reopened
+      - completed
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   automerge:
     name: Approve and Auto-Merge Dependabot PR
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]'
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      (
+        github.event.workflow_run.actor.login == 'dependabot[bot]' ||
+        startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+      )
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
-      - name: Fetch Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@v3
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Approve and enable auto-merge for minor/patch updates
-        if: |
-          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+      - name: Verify Dependabot PR metadata and auto-merge minor/patch updates
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          gh pr review --approve "$PR_URL"
-          gh pr merge --auto --squash "$PR_URL"
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          ALLOWED_UPDATE_TYPES = {
+              "version-update:semver-patch",
+              "version-update:semver-minor",
+          }
+
+          repo = os.environ["REPO"]
+          head_sha = os.environ["HEAD_SHA"]
+
+          def gh_api(endpoint: str):
+              out = subprocess.check_output(
+                  ["gh", "api", endpoint],
+                  text=True,
+              )
+              return json.loads(out)
+
+          def extract_update_types(commit_message: str) -> list[str]:
+              m = re.search(
+                  r"^---\s*\nupdated-dependencies:\s*\n(.*?)(?:^\.\.\.\s*$|\Z)",
+                  commit_message,
+                  flags=re.MULTILINE | re.DOTALL,
+              )
+              if not m:
+                  return []
+              return re.findall(
+                  r"^\s*update-type:\s*['\"]?([^\s'\"]+)['\"]?\s*$",
+                  m.group(1),
+                  flags=re.MULTILINE,
+              )
+
+          pulls = gh_api(f"repos/{repo}/pulls?state=open&base=main&per_page=100")
+          matching = [
+              pr
+              for pr in pulls
+              if pr.get("head", {}).get("sha") == head_sha
+              and (pr.get("head", {}).get("repo") or {}).get("full_name") == repo
+              and (pr.get("user") or {}).get("login") == "dependabot[bot]"
+              and pr.get("base", {}).get("ref") == "main"
+              and not pr.get("draft", False)
+          ]
+
+          if not matching:
+              print(f"No open same-repo Dependabot PR targeting main matches SHA {head_sha}; skipping.")
+              sys.exit(0)
+
+          if len(matching) != 1:
+              print(f"Expected 1 matching PR for SHA {head_sha}, found {len(matching)}; skipping.")
+              sys.exit(0)
+
+          pr = matching[0]
+          pr_number = str(pr["number"])
+          commits = gh_api(f"repos/{repo}/pulls/{pr_number}/commits")
+          if not commits:
+              print(f"PR #{pr_number} has no commits; skipping.")
+              sys.exit(0)
+
+          update_types: list[str] = []
+          for commit in commits:
+              author_login = (commit.get("author") or {}).get("login")
+              committer_login = (commit.get("committer") or {}).get("login")
+              verified = (commit.get("commit", {}).get("verification") or {}).get("verified", False)
+              if author_login != "dependabot[bot]" or committer_login != "web-flow" or not verified:
+                  print(
+                      f"PR #{pr_number} contains commit not verified as dependabot[bot] "
+                      f"(author={author_login!r}, committer={committer_login!r}, verified={verified}); skipping."
+                  )
+                  sys.exit(0)
+              update_types.extend(extract_update_types(commit.get("commit", {}).get("message", "")))
+
+          if not update_types:
+              print(f"PR #{pr_number} has no Dependabot updated-dependencies metadata; skipping.")
+              sys.exit(0)
+
+          disallowed = sorted(set(update_types) - ALLOWED_UPDATE_TYPES)
+          if disallowed:
+              print(f"PR #{pr_number} includes non-minor/patch updates ({disallowed}); leaving for manual review.")
+              sys.exit(0)
+
+          print(f"PR #{pr_number} verified as Dependabot minor/patch update ({update_types}); approving and merging.")
+          subprocess.run(["gh", "pr", "review", "-R", repo, "--approve", pr_number], check=True)
+
+          merge = subprocess.run(
+              ["gh", "pr", "merge", "-R", repo, "--squash", "--delete-branch", pr_number],
+              text=True,
+              capture_output=True,
+          )
+          if merge.returncode == 0:
+              print(merge.stdout.strip())
+              sys.exit(0)
+
+          print(f"Direct merge deferred ({merge.stderr.strip()}); enabling auto-merge.")
+          subprocess.run(
+              ["gh", "pr", "merge", "-R", repo, "--auto", "--squash", "--delete-branch", pr_number],
+              check=True,
+          )
+          PY

@@ -1588,6 +1588,9 @@ mod tests {
             pwg_raster_types: None,
             copies_max,
             supports_create_job: true,
+            operations_supported: None,
+            identify_actions: None,
+            supports_identify_printer: false,
             markers: Vec::new(),
         }
     }

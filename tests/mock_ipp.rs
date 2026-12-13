@@ -447,3 +447,20 @@ fn encrypted_pdf_requires_the_correct_password() {
 
     p.assert_nothing_spooled();
 }
+
+// --- Redacted Diagnostics ------------------------------------------------------------
+
+#[test]
+fn diagnostics_cli_redacts_local_ip_and_reports_capabilities() {
+    if !mock_available() {
+        return;
+    }
+    let p = MockPrinter::start(Kind::Color);
+    let out = run_ok(imprint(&["--diagnostics", &p.uri]));
+
+    assert!(!out.contains("127.0.0.1"), "diagnostic report must redact IP: {out}");
+    assert!(out.contains("redacted_uri:"), "{out}");
+    assert!(out.contains("make_and_model:"), "{out}");
+    assert!(out.contains("operations_supported:"), "{out}");
+    p.assert_nothing_spooled();
+}

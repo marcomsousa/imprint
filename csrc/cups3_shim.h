@@ -70,6 +70,9 @@ typedef struct {
     char *pwg_raster_types;
     int copies_max;
     int supports_create_job;
+    char *operations_supported;
+    char *identify_actions;
+    int supports_identify_printer;
     ImprintMarker *markers;
     size_t num_markers;
 } ImprintPrinterDetails;
@@ -100,6 +103,16 @@ int imprint_probe_printer(
     const char *fallback_uri,
     int timeout_ms,
     ImprintPrinterDetails *out,
+    char *err_buf,
+    size_t err_buf_len
+);
+
+int imprint_identify_printer(
+    const char *uri,
+    const char *fallback_uri,
+    int timeout_ms,
+    const char *action,
+    const char *message,
     char *err_buf,
     size_t err_buf_len
 );

@@ -69,6 +69,9 @@ struct ImprintPrinterDetails {
     pwg_raster_types: *mut c_char,
     copies_max: c_int,
     supports_create_job: c_int,
+    operations_supported: *mut c_char,
+    identify_actions: *mut c_char,
+    supports_identify_printer: c_int,
     markers: *mut ImprintMarker,
     num_markers: usize,
 }
@@ -124,6 +127,15 @@ unsafe extern "C" {
         fallback_uri: *const c_char,
         timeout_ms: c_int,
         out: *mut ImprintPrinterDetails,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
+    fn imprint_identify_printer(
+        uri: *const c_char,
+        fallback_uri: *const c_char,
+        timeout_ms: c_int,
+        action: *const c_char,
+        message: *const c_char,
         err_buf: *mut c_char,
         err_buf_len: usize,
     ) -> c_int;
@@ -353,6 +365,9 @@ pub struct PrinterDetails {
     pub pwg_raster_types: Option<String>,
     pub copies_max: i32,
     pub supports_create_job: bool,
+    pub operations_supported: Option<String>,
+    pub identify_actions: Option<String>,
+    pub supports_identify_printer: bool,
     pub markers: Vec<MarkerInfo>,
 }
 
@@ -769,11 +784,63 @@ pub fn probe_printer(
         pwg_raster_types: unsafe { ptr_to_opt_string(raw.pwg_raster_types) },
         copies_max: raw.copies_max.max(1),
         supports_create_job: raw.supports_create_job != 0,
+        operations_supported: unsafe { ptr_to_opt_string(raw.operations_supported) },
+        identify_actions: unsafe { ptr_to_opt_string(raw.identify_actions) },
+        supports_identify_printer: raw.supports_identify_printer != 0,
         markers,
     };
 
     unsafe { imprint_free_printer_details(&mut raw) };
     Ok(details)
+}
+
+/// Sends an IPP `Identify-Printer` (0x003c) request so the physical printer flashes,
+/// beeps, or displays a message without printing anything.
+pub fn identify_printer(
+    uri: &str,
+    fallback_uri: Option<&str>,
+    timeout_ms: i32,
+    action: Option<&str>,
+    message: Option<&str>,
+) -> Result<(), CupsError> {
+    let c_uri = CString::new(uri).map_err(|_| CupsError {
+        message: "Printer URI contains invalid NUL byte".to_string(),
+    })?;
+    let c_fallback = match fallback_uri {
+        Some(f) if !f.is_empty() => Some(CString::new(f).map_err(|_| CupsError {
+            message: "Fallback URI contains invalid NUL byte".to_string(),
+        })?),
+        _ => None,
+    };
+    let c_action = match action {
+        Some(a) if !a.trim().is_empty() => Some(CString::new(a.trim()).map_err(|_| CupsError {
+            message: "Identify action contains invalid NUL byte".to_string(),
+        })?),
+        _ => None,
+    };
+    let c_message = match message {
+        Some(m) if !m.trim().is_empty() => Some(CString::new(m.trim()).map_err(|_| CupsError {
+            message: "Identify message contains invalid NUL byte".to_string(),
+        })?),
+        _ => None,
+    };
+
+    let mut err_buf = vec![0u8; 512];
+    let rc = unsafe {
+        imprint_identify_printer(
+            c_uri.as_ptr(),
+            c_fallback.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            timeout_ms as c_int,
+            c_action.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            c_message.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            err_buf.as_mut_ptr() as *mut c_char,
+            err_buf.len(),
+        )
+    };
+    if rc != 0 {
+        return Err(c_err_message(&err_buf, "Failed to identify printer via IPP"));
+    }
+    Ok(())
 }
 
 fn c_err_message(err_buf: &[u8], fallback: &str) -> CupsError {
@@ -1423,6 +1490,17 @@ impl PrinterDetails {
         supports_driverless_raster(self) || self.supports_pdf_direct()
     }
 
+    /// Selects the most appropriate `identify-actions` keyword advertised by the printer.
+    pub fn preferred_identify_action(&self) -> Option<String> {
+        let actions = split_csv_unique(self.identify_actions.as_deref());
+        for preferred in ["flash", "sound", "display", "default"] {
+            if let Some(found) = actions.iter().find(|a| a.eq_ignore_ascii_case(preferred)) {
+                return Some(found.clone());
+            }
+        }
+        actions.into_iter().next()
+    }
+
     pub fn supported_color_modes(&self) -> Vec<String> {
         let modes = split_csv_unique(self.color_modes.as_deref());
         if modes.is_empty() {
@@ -1785,6 +1863,11 @@ mod tests {
             pwg_raster_types: Some("srgb_8, sgray_8".to_string()),
             copies_max: 99,
             supports_create_job: true,
+            operations_supported: Some(
+                "Print-Job, Validate-Job, Get-Printer-Attributes, Identify-Printer".to_string(),
+            ),
+            identify_actions: Some("display, flash".to_string()),
+            supports_identify_printer: true,
             markers: vec![],
         };
         let summary = best_raster_capability(&details);
@@ -1792,6 +1875,7 @@ mod tests {
         assert!(summary.contains("Apple Raster (URF)"));
         assert!(summary.contains("Direct JPEG"));
         assert_eq!(details.supported_dpis(), vec![300, 600]);
+        assert_eq!(details.preferred_identify_action().as_deref(), Some("flash"));
         let opts = PrintJobOptions::from_printer_details(&details);
         assert_eq!(opts.color_mode.as_deref(), Some("auto"));
         assert_eq!(opts.media.as_deref(), Some("iso_a4_210x297mm"));
@@ -1831,7 +1915,10 @@ mod tests {
             pwg_raster_types: None,
             copies_max: 99,
             supports_create_job: true,
-            markers: vec![],
+            operations_supported: None,
+            identify_actions: None,
+            supports_identify_printer: false,
+            markers: Vec::new(),
         };
         assert!(supports_driverless_raster(&details));
         assert!(details.supports_pdf_direct());

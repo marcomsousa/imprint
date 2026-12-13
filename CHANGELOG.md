@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-13
+
+### Added
+- **Contextual printer action menus:** Added a primary **Print PDF…** button and vertical **`⋮`** (`view-more-symbolic`) actions menu in the **Overview & Connection** header suffix, plus a matching sidebar right-click context menu (`GtkPopoverMenu`) with capability-gated actions (**Print PDF…**, **Test Print**, **Identify Printer**, **Export Diagnostics…**, **Open Web Interface**, and **Remove Printer**).
+- **IPP `Identify-Printer` support:** Query `operations-supported` and `identify-actions-supported` in `csrc/cups3_shim.c` / `src/cups.rs` and trigger `IPP_OP_IDENTIFY_PRINTER` (`0x003c`) directly from the printer menus (with `IMPRINT_DRY_RUN` support).
+- **Privacy-redacted diagnostics export:** Added `src/diagnostics.rs`, **Export Diagnostics…** (`GtkFileDialog::save`), and CLI `--diagnostics <ip-or-uri>` to generate GitHub-safe capability reports with local IPs, hostnames, UUIDs, locations, custom names, and URLs redacted.
+- **Native Rust mock IPP & headless GTK4 UI test suites:** Replaced `tests/mock_ipp_test.sh` with `tests/mock_ipp.rs` (#12) and added `tests/ui_headless.rs` running GTK4/Libadwaita under `gtk4-broadwayd` + `IMPRINT_DRY_RUN=1` to verify all menus, buttons, dialogs, right-click popover regressions, and warning gates in CI (#16).
+- **Updated translations:** Added complete Spanish (`es`), Portuguese (`pt`), French (`fr`), and German (`de`) translations and live `gettext` tests for all new printer action and diagnostics strings.
+
+### Changed
+- Removed **Print PDF…** and **Test Print** from the detail header bar (preventing narrow-window `AdwToastOverlay` width overflow warnings) and removed duplicate **Open PDF…** from the top hamburger menu while keeping `Ctrl+O` / `Ctrl+P` active.
+- Added privacy-safe application screenshots (showing live ink levels and example IPs) and refined feature descriptions in `README.md` (#14, #15).
+
+### Fixed
+- Replaced `pull_request_target` with `workflow_run` in `.github/workflows/dependabot-automerge.yml` to comply with GitHub Actions security policy (#13).
+
 ## [0.4.0] - 2026-12-13
 
 ### Added
@@ -80,7 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Headless CLI verification modes**: `--discover-cli` and `--probe <uri>`.
 - Local offline Flatpak development manifest (`io.github.marcomsousa.Imprint.yml`) and deterministic Cargo vendor source generator (`build-aux/gen-cargo-sources.py`).
 
-[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/marcomsousa/imprint/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/marcomsousa/imprint/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/marcomsousa/imprint/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/marcomsousa/imprint/compare/v0.2.3...v0.2.4

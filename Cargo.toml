@@ -12,3 +12,7 @@ libadwaita = { version = "0.9", features = ["v1_8"] }
 [build-dependencies]
 cc = "1"
 pkg-config = "0.3"
+
+[[test]]
+name = "ui_headless"
+harness = false

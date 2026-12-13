@@ -142,9 +142,6 @@ msgstr "Rechercher des imprimantes sur le réseau"
 msgid "Add printer by IP address or URI"
 msgstr "Ajouter une imprimante par adresse IP ou URI"
 
-msgid "Open PDF…"
-msgstr "Ouvrir un PDF…"
-
 msgid "Keyboard Shortcuts"
 msgstr "Raccourcis clavier"
 
@@ -593,3 +590,39 @@ msgstr "Veuillez saisir le mot de passe du document."
 msgid "Incorrect password. Please try again."
 msgstr "Mot de passe incorrect. Veuillez réessayer."
 
+
+msgid "More printer actions"
+msgstr "Plus d’actions d’impression"
+
+msgid "Identify Printer"
+msgstr "Identifier l’imprimante"
+
+msgid "Export Diagnostics…"
+msgstr "Exporter le diagnostic…"
+
+msgid "Open Web Interface"
+msgstr "Ouvrir l’interface web"
+
+msgid "Remove Printer"
+msgstr "Supprimer l’imprimante"
+
+msgid "Identify signal dry-run OK ({printer} · not sent)"
+msgstr "Simulation du signal d’identification réussie ({printer} · non envoyé)"
+
+msgid "Identify signal sent to {printer}."
+msgstr "Signal d’identification envoyé à {printer}."
+
+msgid "Could Not Identify Printer"
+msgstr "Impossible d’identifier l’imprimante"
+
+msgid "Text Documents"
+msgstr "Documents texte"
+
+msgid "Export Printer Diagnostics"
+msgstr "Exporter le diagnostic de l’imprimante"
+
+msgid "Diagnostics saved (sensitive details redacted)."
+msgstr "Diagnostic enregistré (détails sensibles masqués)."
+
+msgid "Could Not Export Diagnostics"
+msgstr "Impossible d’exporter le diagnostic"

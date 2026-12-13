@@ -142,9 +142,6 @@ msgstr ""
 msgid "Add printer by IP address or URI"
 msgstr ""
 
-msgid "Open PDF…"
-msgstr ""
-
 msgid "Keyboard Shortcuts"
 msgstr ""
 
@@ -593,3 +590,39 @@ msgstr ""
 msgid "Incorrect password. Please try again."
 msgstr ""
 
+
+msgid "More printer actions"
+msgstr ""
+
+msgid "Identify Printer"
+msgstr ""
+
+msgid "Export Diagnostics…"
+msgstr ""
+
+msgid "Open Web Interface"
+msgstr ""
+
+msgid "Remove Printer"
+msgstr ""
+
+msgid "Identify signal dry-run OK ({printer} · not sent)"
+msgstr ""
+
+msgid "Identify signal sent to {printer}."
+msgstr ""
+
+msgid "Could Not Identify Printer"
+msgstr ""
+
+msgid "Text Documents"
+msgstr ""
+
+msgid "Export Printer Diagnostics"
+msgstr ""
+
+msgid "Diagnostics saved (sensitive details redacted)."
+msgstr ""
+
+msgid "Could Not Export Diagnostics"
+msgstr ""

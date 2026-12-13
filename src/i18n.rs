@@ -354,18 +354,74 @@ mod tests {
         }
 
         let expectations = [
-            ("es", "Printers", "Impresoras", "Imprimir (2 páginas)"),
-            ("pt", "Printers", "Impressoras", "Imprimir (2 páginas)"),
-            ("fr", "Printers", "Imprimantes", "Imprimer (2 pages)"),
-            ("de", "Printers", "Drucker", "Drucken (2 Seiten)"),
+            (
+                "es",
+                "Printers",
+                "Impresoras",
+                "Imprimir (2 páginas)",
+                "Identificar impresora",
+                "Exportar diagnóstico…",
+                "Abrir interfaz web",
+            ),
+            (
+                "pt",
+                "Printers",
+                "Impressoras",
+                "Imprimir (2 páginas)",
+                "Identificar impressora",
+                "Exportar diagnóstico…",
+                "Abrir interface web",
+            ),
+            (
+                "fr",
+                "Printers",
+                "Imprimantes",
+                "Imprimer (2 pages)",
+                "Identifier l’imprimante",
+                "Exporter le diagnostic…",
+                "Ouvrir l’interface web",
+            ),
+            (
+                "de",
+                "Printers",
+                "Drucker",
+                "Drucken (2 Seiten)",
+                "Drucker identifizieren",
+                "Diagnose exportieren…",
+                "Weboberfläche öffnen",
+            ),
         ];
 
-        for (lang, key, expected_label, expected_plural) in expectations {
+        for (
+            lang,
+            key,
+            expected_label,
+            expected_plural,
+            expected_identify,
+            expected_diag,
+            expected_web,
+        ) in expectations
+        {
             unsafe {
                 std::env::set_var("LANGUAGE", lang);
             }
             init_with_dir(Path::new(locale_dir));
             assert_eq!(tr(key), expected_label, "tr failed for {lang}");
+            assert_eq!(
+                tr("Identify Printer"),
+                expected_identify,
+                "Identify Printer failed for {lang}"
+            );
+            assert_eq!(
+                tr("Export Diagnostics…"),
+                expected_diag,
+                "Export Diagnostics failed for {lang}"
+            );
+            assert_eq!(
+                tr("Open Web Interface"),
+                expected_web,
+                "Open Web Interface failed for {lang}"
+            );
             assert_eq!(
                 ntr_fmt(
                     "Print ({count} page)",

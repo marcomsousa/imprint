@@ -1017,6 +1017,8 @@ int imprint_probe_printer(
     out->media_ready = dup_attr_joined_strings(resp, "media-ready");
     out->media_default = dup_attr_first_string(resp, "media-default");
     out->pwg_raster_types = dup_attr_joined_strings(resp, "pwg-raster-document-type-supported");
+    out->operations_supported = dup_attr_enums(resp, "operations-supported");
+    out->identify_actions = dup_attr_joined_strings(resp, "identify-actions-supported");
 
     ipp_attribute_t *copies_attr = ippFindAttribute(resp, "copies-supported", IPP_TAG_RANGE);
     int copies_max = 99;
@@ -1031,6 +1033,7 @@ int imprint_probe_printer(
     out->copies_max = copies_max;
 
     int supports_create_job = 1;
+    int supports_identify_printer = 0;
     ipp_attribute_t *ops_attr = ippFindAttribute(resp, "operations-supported", IPP_TAG_ENUM);
     if (ops_attr) {
         size_t op_count = ippGetCount(ops_attr);
@@ -1042,11 +1045,14 @@ int imprint_probe_printer(
                 has_cj = true;
             } else if (op == IPP_OP_SEND_DOCUMENT) {
                 has_sd = true;
+            } else if (op == IPP_OP_IDENTIFY_PRINTER) {
+                supports_identify_printer = 1;
             }
         }
         supports_create_job = (has_cj && has_sd) ? 1 : 0;
     }
     out->supports_create_job = supports_create_job;
+    out->supports_identify_printer = supports_identify_printer;
 
     /* Markers */
     ipp_attribute_t *m_names = ippFindAttribute(resp, "marker-names", IPP_TAG_ZERO);
@@ -1121,6 +1127,8 @@ void imprint_free_printer_details(ImprintPrinterDetails *details) {
     free(details->media_ready);
     free(details->media_default);
     free(details->pwg_raster_types);
+    free(details->operations_supported);
+    free(details->identify_actions);
 
     for (size_t i = 0; i < details->num_markers; i++) {
         free(details->markers[i].name);
@@ -2311,4 +2319,73 @@ void imprint_free_print_result(ImprintPrintResult *res) {
     free(res->active_uri);
     free(res->document_format);
     memset(res, 0, sizeof(*res));
+}
+
+int imprint_identify_printer(
+    const char *uri,
+    const char *fallback_uri,
+    int timeout_ms,
+    const char *action,
+    const char *message,
+    char *err_buf,
+    size_t err_buf_len
+) {
+    if (!uri || !uri[0]) {
+        set_err(err_buf, err_buf_len, "Invalid printer URI for Identify-Printer");
+        return -1;
+    }
+    if (timeout_ms <= 0) {
+        timeout_ms = 5000;
+    }
+
+    char host[256];
+    int port = 631;
+    char resource[512];
+    char connect_uri[1024];
+
+    http_t *http = connect_uri_mdns_aware(
+        uri, timeout_ms, host, sizeof(host), &port, resource, sizeof(resource), connect_uri, sizeof(connect_uri)
+    );
+    if (!http && fallback_uri && fallback_uri[0]) {
+        http = connect_uri_mdns_aware(
+            fallback_uri, timeout_ms, host, sizeof(host), &port, resource, sizeof(resource), connect_uri, sizeof(connect_uri)
+        );
+    }
+
+    if (!http) {
+        const char *cerr = cupsGetErrorString();
+        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : "Unable to connect to printer via IPP");
+        return -1;
+    }
+
+    ipp_t *req = ippNewRequest(IPP_OP_IDENTIFY_PRINTER);
+    ippAddString(req, IPP_TAG_OPERATION, IPP_TAG_URI, "printer-uri", NULL, connect_uri);
+    ippAddString(req, IPP_TAG_OPERATION, IPP_TAG_NAME, "requesting-user-name", NULL, "imprint");
+    if (action && action[0]) {
+        ippAddString(req, IPP_TAG_OPERATION, IPP_TAG_KEYWORD, "identify-actions", NULL, action);
+    }
+    if (message && message[0]) {
+        ippAddString(req, IPP_TAG_OPERATION, IPP_TAG_TEXT, "message", NULL, message);
+    }
+
+    ipp_t *resp = cupsDoRequest(http, req, resource);
+    if (!resp) {
+        const char *cerr = cupsGetErrorString();
+        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : "IPP Identify-Printer request failed");
+        httpClose(http);
+        return -1;
+    }
+
+    ipp_status_t status = ippGetStatusCode(resp);
+    if (status > IPP_STATUS_OK_EVENTS_COMPLETE) {
+        const char *cerr = cupsGetErrorString();
+        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : ippErrorString(status));
+        ippDelete(resp);
+        httpClose(http);
+        return -1;
+    }
+
+    ippDelete(resp);
+    httpClose(http);
+    return 0;
 }

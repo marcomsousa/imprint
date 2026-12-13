@@ -12,6 +12,7 @@ use crate::cups::{
     self, DiscoveredPrinter, PrinterDetails, PrinterState, best_raster_capability_ui,
     normalize_manual_uri,
 };
+use crate::diagnostics;
 use crate::i18n::{tr, tr_fmt};
 use crate::print_dialog::{self, PrintablePrinter};
 use crate::storage;
@@ -35,20 +36,33 @@ pub struct ImprintWindow {
     detail_container: adw::Bin,
     error_page: adw::StatusPage,
     refresh_button: gtk::Button,
+    add_button: gtk::Button,
+    main_menu: gio::Menu,
     reprobe_button: gtk::Button,
     remove_button: gtk::Button,
-    print_pdf_button: gtk::Button,
-    test_print_button: gtk::Button,
-    test_print_content: adw::ButtonContent,
+    overview_print_pdf_button: RefCell<Option<gtk::Button>>,
+    overview_more_button: RefCell<Option<gtk::MenuButton>>,
+    last_toast: RefCell<Option<adw::Toast>>,
+    action_print_pdf: gio::SimpleAction,
+    action_test_print: gio::SimpleAction,
+    action_identify: gio::SimpleAction,
+    action_export_diag: gio::SimpleAction,
+    action_open_web: gio::SimpleAction,
+    action_remove: gio::SimpleAction,
     printers: Rc<RefCell<Vec<PrinterEntry>>>,
     selected_index: Rc<RefCell<Option<usize>>>,
     pending_pdf: Rc<RefCell<Option<PathBuf>>>,
     discovering: Rc<RefCell<bool>>,
     printing: Rc<RefCell<bool>>,
+    identifying: Rc<RefCell<bool>>,
 }
 
 impl ImprintWindow {
     pub fn new(app: &adw::Application) -> Rc<Self> {
+        Self::new_with_options(app, true)
+    }
+
+    pub fn new_with_options(app: &adw::Application, auto_discover: bool) -> Rc<Self> {
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("Imprint")
@@ -70,7 +84,6 @@ impl ImprintWindow {
             .build();
 
         let menu = gio::Menu::new();
-        menu.append(Some(&tr("Open PDF…")), Some("app.open-pdf"));
         menu.append(Some(&tr("Keyboard Shortcuts")), Some("app.shortcuts"));
         menu.append(Some(&tr("About Imprint")), Some("app.about"));
         let menu_button = gtk::MenuButton::builder()
@@ -145,25 +158,6 @@ impl ImprintWindow {
 
         // Detail header & stack
         let detail_header = adw::HeaderBar::new();
-        let print_pdf_content = adw::ButtonContent::builder()
-            .icon_name("document-print-symbolic")
-            .label(tr("Print PDF…"))
-            .build();
-        let print_pdf_button = gtk::Button::builder()
-            .child(&print_pdf_content)
-            .css_classes(["suggested-action"])
-            .tooltip_text(tr("Open a PDF file with Print Preview and printer options"))
-            .visible(false)
-            .build();
-        let test_print_content = adw::ButtonContent::builder()
-            .icon_name("io.github.marcomsousa.Imprint-symbolic")
-            .label(tr("Test Print"))
-            .build();
-        let test_print_button = gtk::Button::builder()
-            .child(&test_print_content)
-            .tooltip_text(tr("Print a driverless IPP test page"))
-            .visible(false)
-            .build();
         let reprobe_button = gtk::Button::builder()
             .icon_name("view-refresh-symbolic")
             .tooltip_text(tr("Refresh printer IPP attributes"))
@@ -174,8 +168,6 @@ impl ImprintWindow {
             .tooltip_text(tr("Remove manually added printer"))
             .visible(false)
             .build();
-        detail_header.pack_end(&print_pdf_button);
-        detail_header.pack_end(&test_print_button);
         detail_header.pack_end(&reprobe_button);
         detail_header.pack_end(&remove_button);
 
@@ -256,6 +248,26 @@ impl ImprintWindow {
             .collect();
         let has_saved = !saved_manual.is_empty();
 
+        let action_print_pdf = gio::SimpleAction::new("print-pdf", None);
+        let action_test_print = gio::SimpleAction::new("test-print", None);
+        let action_identify = gio::SimpleAction::new("identify-printer", None);
+        let action_export_diag = gio::SimpleAction::new("export-diagnostics", None);
+        let action_open_web = gio::SimpleAction::new("open-web-ui", None);
+        let action_remove = gio::SimpleAction::new("remove-printer", None);
+
+        for action in [
+            &action_print_pdf,
+            &action_test_print,
+            &action_identify,
+            &action_export_diag,
+            &action_open_web,
+            &action_remove,
+        ] {
+            action.set_enabled(false);
+            window.add_action(action);
+        }
+
+        let add_button_for_signals = add_button.clone();
         let state = Rc::new(Self {
             window,
             toast_overlay,
@@ -267,25 +279,164 @@ impl ImprintWindow {
             detail_container,
             error_page,
             refresh_button,
+            add_button,
+            main_menu: menu,
             reprobe_button,
             remove_button,
-            print_pdf_button,
-            test_print_button,
-            test_print_content,
+            overview_print_pdf_button: RefCell::new(None),
+            overview_more_button: RefCell::new(None),
+            last_toast: RefCell::new(None),
+            action_print_pdf,
+            action_test_print,
+            action_identify,
+            action_export_diag,
+            action_open_web,
+            action_remove,
             printers: Rc::new(RefCell::new(saved_manual)),
             selected_index: Rc::new(RefCell::new(None)),
             pending_pdf: Rc::new(RefCell::new(None)),
             discovering: Rc::new(RefCell::new(false)),
             printing: Rc::new(RefCell::new(false)),
+            identifying: Rc::new(RefCell::new(false)),
         });
 
-        state.wire_signals(&add_button, &empty_retry_btn, &empty_add_btn, &error_retry_btn);
+        state.wire_signals(
+            &add_button_for_signals,
+            &empty_retry_btn,
+            &empty_add_btn,
+            &error_retry_btn,
+        );
+        state.wire_window_actions();
         state.wire_drop_target();
         if has_saved {
             state.rebuild_sidebar(Some(0));
+        } else if !auto_discover {
+            state.sidebar_stack.set_visible_child_name("empty");
         }
-        state.start_discovery();
+        if auto_discover {
+            state.start_discovery();
+        }
         state
+    }
+
+    fn show_toast(&self, toast: adw::Toast) {
+        *self.last_toast.borrow_mut() = Some(toast.clone());
+        self.toast_overlay.add_toast(toast);
+    }
+
+    #[doc(hidden)]
+    pub fn main_menu_model(&self) -> gio::Menu {
+        self.main_menu.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn add_button(&self) -> gtk::Button {
+        self.add_button.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn refresh_button(&self) -> gtk::Button {
+        self.refresh_button.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn reprobe_button(&self) -> gtk::Button {
+        self.reprobe_button.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn remove_button(&self) -> gtk::Button {
+        self.remove_button.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn overview_print_pdf_button(&self) -> Option<gtk::Button> {
+        self.overview_print_pdf_button.borrow().clone()
+    }
+
+    #[doc(hidden)]
+    pub fn overview_more_button(&self) -> Option<gtk::MenuButton> {
+        self.overview_more_button.borrow().clone()
+    }
+
+    #[doc(hidden)]
+    pub fn sidebar_stack(&self) -> gtk::Stack {
+        self.sidebar_stack.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn detail_stack(&self) -> gtk::Stack {
+        self.detail_stack.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn printer_list(&self) -> gtk::ListBox {
+        self.printer_list.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn printer_count(&self) -> usize {
+        self.printers.borrow().len()
+    }
+
+    #[doc(hidden)]
+    pub fn selected_index(&self) -> Option<usize> {
+        *self.selected_index.borrow()
+    }
+
+    #[doc(hidden)]
+    pub fn last_toast(&self) -> Option<adw::Toast> {
+        self.last_toast.borrow().clone()
+    }
+
+    #[doc(hidden)]
+    pub fn is_window_action_enabled(&self, name: &str) -> bool {
+        self.window
+            .lookup_action(name)
+            .is_some_and(|a| a.is_enabled())
+    }
+
+    #[doc(hidden)]
+    pub fn add_or_select_printer_for_test(
+        self: &Rc<Self>,
+        discovered: DiscoveredPrinter,
+        details: Option<PrinterDetails>,
+    ) {
+        let existing_idx = {
+            let mut list = self.printers.borrow_mut();
+            let pos = list.iter().position(|e| {
+                e.discovered.uri == discovered.uri
+                    || (e.discovered.uuid.is_some() && e.discovered.uuid == discovered.uuid)
+            });
+            if let Some(i) = pos {
+                list[i].discovered = discovered;
+                list[i].details = details;
+                Some(i)
+            } else {
+                list.push(PrinterEntry {
+                    discovered,
+                    details,
+                });
+                None
+            }
+        };
+
+        let target_idx = existing_idx.unwrap_or_else(|| self.printers.borrow().len().saturating_sub(1));
+        self.persist_manual_printers();
+        self.rebuild_sidebar(Some(target_idx));
+    }
+
+    #[doc(hidden)]
+    pub fn open_sidebar_context_menu_for_row(
+        self: &Rc<Self>,
+        row_index: i32,
+    ) -> Option<gtk::PopoverMenu> {
+        let row = self
+            .printer_list
+            .row_at_index(row_index)?
+            .downcast::<adw::ActionRow>()
+            .ok()?;
+        self.show_sidebar_context_menu(&row, 24.0, 16.0)
     }
 
     pub fn open_manual_add_dialog(self: &Rc<Self>) {
@@ -351,29 +502,7 @@ impl ImprintWindow {
 
         let this = Rc::clone(self);
         self.remove_button.connect_clicked(move |_| {
-            let uri = (*this.selected_index.borrow()).and_then(|idx| {
-                let printers = this.printers.borrow();
-                let entry = printers.get(idx)?;
-                entry
-                    .discovered
-                    .is_manual
-                    .then(|| entry.discovered.uri.clone())
-            });
-            if let Some(uri) = uri {
-                this.remove_manual_printer(&uri);
-            }
-        });
-
-        let this = Rc::clone(self);
-        self.print_pdf_button.connect_clicked(move |_| {
-            this.choose_and_print_pdf();
-        });
-
-        let this = Rc::clone(self);
-        self.test_print_button.connect_clicked(move |_| {
-            if let Some(idx) = *this.selected_index.borrow() {
-                this.confirm_test_print(idx);
-            }
+            this.remove_selected_manual_printer();
         });
 
         let this = Rc::clone(self);
@@ -393,6 +522,100 @@ impl ImprintWindow {
                 this.on_printer_selected(idx as usize);
             }
         });
+    }
+
+    fn wire_window_actions(self: &Rc<Self>) {
+        let this = Rc::clone(self);
+        self.action_print_pdf.connect_activate(move |_, _| {
+            this.choose_and_print_pdf();
+        });
+
+        let this = Rc::clone(self);
+        self.action_test_print.connect_activate(move |_, _| {
+            this.trigger_test_print();
+        });
+
+        let this = Rc::clone(self);
+        self.action_identify.connect_activate(move |_, _| {
+            this.identify_selected_printer();
+        });
+
+        let this = Rc::clone(self);
+        self.action_export_diag.connect_activate(move |_, _| {
+            this.export_selected_diagnostics();
+        });
+
+        let this = Rc::clone(self);
+        self.action_open_web.connect_activate(move |_, _| {
+            this.open_selected_web_interface();
+        });
+
+        let this = Rc::clone(self);
+        self.action_remove.connect_activate(move |_, _| {
+            this.remove_selected_manual_printer();
+        });
+    }
+
+    fn remove_selected_manual_printer(self: &Rc<Self>) {
+        let uri = (*self.selected_index.borrow()).and_then(|idx| {
+            let printers = self.printers.borrow();
+            let entry = printers.get(idx)?;
+            entry
+                .discovered
+                .is_manual
+                .then(|| entry.discovered.uri.clone())
+        });
+        if let Some(uri) = uri {
+            self.remove_manual_printer(&uri);
+        }
+    }
+
+    fn open_selected_web_interface(&self) {
+        let url = (*self.selected_index.borrow()).and_then(|idx| {
+            let printers = self.printers.borrow();
+            let entry = printers.get(idx)?;
+            web_interface_url(&entry.discovered, entry.details.as_ref())
+        });
+        if let Some(url) = url {
+            let launcher = gtk::UriLauncher::new(&url);
+            launcher.launch(Some(&self.window), gio::Cancellable::NONE, |_| {});
+        }
+    }
+
+    fn sync_printer_actions(&self) {
+        let printing = *self.printing.borrow();
+        let identifying = *self.identifying.borrow();
+        let printers = self.printers.borrow();
+        let entry = (*self.selected_index.borrow()).and_then(|idx| printers.get(idx));
+
+        let Some(entry) = entry else {
+            self.remove_button.set_visible(false);
+            self.action_print_pdf.set_enabled(false);
+            self.action_test_print.set_enabled(false);
+            self.action_identify.set_enabled(false);
+            self.action_export_diag.set_enabled(false);
+            self.action_open_web.set_enabled(false);
+            self.action_remove.set_enabled(false);
+            return;
+        };
+
+        let details = entry.details.as_ref();
+        let can_pdf = !printing && details.is_some_and(PrinterDetails::supports_pdf_printing);
+        let can_test = !printing && details.is_some_and(cups::supports_driverless_raster);
+        let can_identify = !printing
+            && !identifying
+            && details.is_some_and(|d| d.supports_identify_printer);
+        let has_web = web_interface_url(&entry.discovered, details).is_some();
+        let is_manual = entry.discovered.is_manual;
+
+        self.remove_button.set_visible(is_manual);
+        self.remove_button.set_sensitive(!printing);
+        self.action_print_pdf.set_enabled(can_pdf);
+        self.action_test_print.set_enabled(can_test);
+        self.action_identify.set_enabled(can_identify);
+        self.action_export_diag.set_enabled(true);
+        self.action_open_web.set_enabled(has_web);
+        self.action_remove.set_enabled(!printing && is_manual);
     }
 
     pub fn start_discovery(self: &Rc<Self>) {
@@ -471,9 +694,7 @@ impl ImprintWindow {
             Err(err) => {
                 if self.printers.borrow().is_empty() {
                     self.sidebar_stack.set_visible_child_name("empty");
-                    self.remove_button.set_visible(false);
-                    self.print_pdf_button.set_visible(false);
-                    self.test_print_button.set_visible(false);
+                    self.sync_printer_actions();
                     self.error_page.set_title(&tr("Network Discovery Error"));
                     self.error_page.set_description(Some(&err.message));
                     self.detail_stack.set_visible_child_name("error");
@@ -481,15 +702,15 @@ impl ImprintWindow {
                     let toast =
                         adw::Toast::new(&tr("Network discovery unavailable — showing saved printers."));
                     toast.set_timeout(4);
-                    self.toast_overlay.add_toast(toast);
+                    self.show_toast(toast);
                 }
             }
         }
     }
 
     fn rebuild_sidebar(self: &Rc<Self>, preferred_idx: Option<usize>) {
-        while let Some(child) = self.printer_list.first_child() {
-            self.printer_list.remove(&child);
+        while let Some(row) = self.printer_list.row_at_index(0) {
+            self.printer_list.remove(&row);
         }
 
         let printers = self.printers.borrow();
@@ -498,10 +719,10 @@ impl ImprintWindow {
             self.detail_stack.set_visible_child_name("placeholder");
             self.detail_page.set_title(&tr("Printer Details"));
             self.reprobe_button.set_visible(false);
-            self.remove_button.set_visible(false);
-            self.print_pdf_button.set_visible(false);
-            self.test_print_button.set_visible(false);
+            *self.overview_print_pdf_button.borrow_mut() = None;
+            *self.overview_more_button.borrow_mut() = None;
             *self.selected_index.borrow_mut() = None;
+            self.sync_printer_actions();
             self.split_view.set_show_content(false);
             return;
         }
@@ -548,6 +769,18 @@ impl ImprintWindow {
                 row.add_suffix(&row_remove_btn);
             }
 
+            let right_click = gtk::GestureClick::builder()
+                .button(gdk::BUTTON_SECONDARY)
+                .build();
+            let this = Rc::clone(self);
+            let row_weak = row.downgrade();
+            right_click.connect_pressed(move |_, _, x, y| {
+                if let Some(row_widget) = row_weak.upgrade() {
+                    let _ = this.show_sidebar_context_menu(&row_widget, x, y);
+                }
+            });
+            row.add_controller(right_click);
+
             self.printer_list.append(&row);
         }
 
@@ -569,10 +802,7 @@ impl ImprintWindow {
         *self.selected_index.borrow_mut() = Some(idx);
         self.split_view.set_show_content(true);
         self.reprobe_button.set_visible(true);
-
-        let is_manual = self.printers.borrow()[idx].discovered.is_manual;
-        self.remove_button.set_visible(is_manual);
-        self.remove_button.set_sensitive(!*self.printing.borrow());
+        self.sync_printer_actions();
 
         let name = self.printers.borrow()[idx].discovered.name.clone();
         self.detail_page.set_title(&name);
@@ -602,8 +832,7 @@ impl ImprintWindow {
 
         self.detail_stack.set_visible_child_name("loading");
         self.reprobe_button.set_sensitive(false);
-        self.print_pdf_button.set_visible(false);
-        self.test_print_button.set_visible(false);
+        self.sync_printer_actions();
 
         let uri = discovered.uri.clone();
         let fallback = discovered.fallback_uri.clone();
@@ -640,8 +869,7 @@ impl ImprintWindow {
                         if let Some(current_idx) = target_idx
                             && *this.selected_index.borrow() == Some(current_idx)
                         {
-                            this.print_pdf_button.set_visible(false);
-                            this.test_print_button.set_visible(false);
+                            this.sync_printer_actions();
                             this.error_page.set_title(&tr("Could Not Reach Printer"));
                             this.error_page.set_description(Some(&tr_fmt(
                                 "Failed querying {uri}:\n{error}",
@@ -668,6 +896,42 @@ impl ImprintWindow {
         let overview_group = adw::PreferencesGroup::builder()
             .title(glib::markup_escape_text(&tr("Overview & Connection")))
             .build();
+
+        let actions_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(6)
+            .valign(gtk::Align::Center)
+            .build();
+
+        let pdf_supported = details.supports_pdf_printing();
+        let pdf_tip = if pdf_supported {
+            tr("Open a PDF file with Print Preview and printer options")
+        } else {
+            tr("Printer does not advertise application/pdf, image/pwg-raster, or image/urf")
+        };
+        let pdf_btn_content = adw::ButtonContent::builder()
+            .icon_name("document-print-symbolic")
+            .label(tr("Print PDF…"))
+            .build();
+        let pdf_btn = gtk::Button::builder()
+            .child(&pdf_btn_content)
+            .action_name("win.print-pdf")
+            .css_classes(["suggested-action"])
+            .tooltip_text(pdf_tip)
+            .build();
+
+        let more_menu = build_printer_menu(false, discovered, Some(details));
+        let more_btn = gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .menu_model(&more_menu)
+            .tooltip_text(tr("More printer actions"))
+            .build();
+
+        actions_box.append(&pdf_btn);
+        actions_box.append(&more_btn);
+        overview_group.set_header_suffix(Some(&actions_box));
+        *self.overview_print_pdf_button.borrow_mut() = Some(pdf_btn);
+        *self.overview_more_button.borrow_mut() = Some(more_btn);
 
         let model = details
             .make_and_model
@@ -849,27 +1113,7 @@ impl ImprintWindow {
 
         self.detail_container.set_child(Some(&prefs));
         self.detail_stack.set_visible_child_name("details");
-
-        let raster_supported = cups::supports_driverless_raster(details);
-        let pdf_supported = details.supports_pdf_printing();
-        self.print_pdf_button.set_visible(true);
-        self.print_pdf_button
-            .set_sensitive(!*self.printing.borrow() && pdf_supported);
-        let pdf_tip = if pdf_supported {
-            tr("Open a PDF file with Print Preview and printer options")
-        } else {
-            tr("Printer does not advertise application/pdf, image/pwg-raster, or image/urf")
-        };
-        self.print_pdf_button.set_tooltip_text(Some(&pdf_tip));
-        self.test_print_button.set_visible(true);
-        self.test_print_button
-            .set_sensitive(!*self.printing.borrow() && raster_supported);
-        let test_tip = if raster_supported {
-            tr("Print a driverless IPP test page")
-        } else {
-            tr("Printer does not advertise image/pwg-raster or image/urf")
-        };
-        self.test_print_button.set_tooltip_text(Some(&test_tip));
+        self.sync_printer_actions();
     }
 
     pub fn choose_and_print_pdf(self: &Rc<Self>) {
@@ -926,11 +1170,11 @@ impl ImprintWindow {
                 *self.pending_pdf.borrow_mut() = Some(path);
                 let toast = adw::Toast::new(&tr("Waiting for printer capabilities before opening PDF…"));
                 toast.set_timeout(3);
-                self.toast_overlay.add_toast(toast);
+                self.show_toast(toast);
             } else {
                 let toast = adw::Toast::new(&tr("Discover or add a PDF-capable IPP printer first."));
                 toast.set_timeout(4);
-                self.toast_overlay.add_toast(toast);
+                self.show_toast(toast);
             }
             return;
         }
@@ -961,7 +1205,7 @@ impl ImprintWindow {
             if !is_pdf {
                 let toast = adw::Toast::new(&tr("Drop a .pdf file to preview and print."));
                 toast.set_timeout(3);
-                this.toast_overlay.add_toast(toast);
+                this.show_toast(toast);
                 return false;
             }
             this.open_pdf_file(path);
@@ -1040,16 +1284,14 @@ impl ImprintWindow {
         };
 
         *self.printing.borrow_mut() = true;
-        self.remove_button.set_sensitive(false);
-        self.test_print_button.set_sensitive(false);
-        self.test_print_content.set_label(&tr("Printing…"));
+        self.sync_printer_actions();
 
         let sending_toast = adw::Toast::new(&tr_fmt(
             "Sending test page to {printer}…",
             &[("printer", &printer_name)],
         ));
         sending_toast.set_timeout(3);
-        self.toast_overlay.add_toast(sending_toast);
+        self.show_toast(sending_toast);
 
         let dry_run = crate::test_page::is_env_dry_run();
         let (tx, rx) = mpsc::channel();
@@ -1090,7 +1332,7 @@ impl ImprintWindow {
                         };
                         let toast = adw::Toast::new(&msg);
                         toast.set_timeout(6);
-                        this.toast_overlay.add_toast(toast);
+                        this.show_toast(toast);
                     }
                     Err(err) => {
                         let err_dialog = adw::AlertDialog::builder()
@@ -1115,12 +1357,205 @@ impl ImprintWindow {
 
     fn finish_test_print(&self) {
         *self.printing.borrow_mut() = false;
-        self.remove_button.set_sensitive(true);
-        self.test_print_content.set_label(&tr("Test Print"));
-        let can_print = (*self.selected_index.borrow())
-            .and_then(|i| self.printers.borrow().get(i)?.details.as_ref().map(cups::supports_driverless_raster))
-            .unwrap_or(false);
-        self.test_print_button.set_sensitive(can_print);
+        self.sync_printer_actions();
+    }
+
+    fn show_sidebar_context_menu(
+        self: &Rc<Self>,
+        row: &adw::ActionRow,
+        x: f64,
+        y: f64,
+    ) -> Option<gtk::PopoverMenu> {
+        self.printer_list.select_row(Some(row));
+        let idx = row.index();
+        if idx < 0 {
+            return None;
+        }
+        let menu = {
+            let printers = self.printers.borrow();
+            let entry = printers.get(idx as usize)?;
+            build_printer_menu(true, &entry.discovered, entry.details.as_ref())
+        };
+
+        let (px, py) = row
+            .compute_point(
+                &self.sidebar_stack,
+                &gtk::graphene::Point::new(x as f32, y as f32),
+            )
+            .map_or((x as i32, y as i32), |pt| (pt.x() as i32, pt.y() as i32));
+
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        popover.set_has_arrow(false);
+        popover.set_halign(gtk::Align::Start);
+        popover.set_parent(&self.sidebar_stack);
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(px, py, 1, 1)));
+        let popover_weak = popover.downgrade();
+        popover.connect_closed(move |_| {
+            let pop_w = popover_weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(p) = pop_w.upgrade() {
+                    p.unparent();
+                }
+            });
+        });
+        popover.popup();
+        Some(popover)
+    }
+
+    fn identify_selected_printer(self: &Rc<Self>) {
+        if *self.printing.borrow() || *self.identifying.borrow() {
+            return;
+        }
+        let Some(idx) = *self.selected_index.borrow() else {
+            return;
+        };
+        let (printer_name, active_uri, fallback_uri, action) = {
+            let printers = self.printers.borrow();
+            let Some(entry) = printers.get(idx) else {
+                return;
+            };
+            let Some(details) = entry.details.as_ref() else {
+                return;
+            };
+            if !details.supports_identify_printer {
+                return;
+            }
+            let name = details
+                .make_and_model
+                .as_deref()
+                .unwrap_or(&entry.discovered.name)
+                .to_string();
+            (
+                name,
+                details.active_uri.clone(),
+                entry.discovered.fallback_uri.clone(),
+                details.preferred_identify_action(),
+            )
+        };
+
+        if crate::test_page::is_env_dry_run() {
+            let toast = adw::Toast::new(&tr_fmt(
+                "Identify signal dry-run OK ({printer} · not sent)",
+                &[("printer", &printer_name)],
+            ));
+            toast.set_timeout(4);
+            self.show_toast(toast);
+            return;
+        }
+
+        *self.identifying.borrow_mut() = true;
+        self.sync_printer_actions();
+
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let res = cups::identify_printer(
+                &active_uri,
+                fallback_uri.as_deref(),
+                5000,
+                action.as_deref(),
+                Some("Imprint"),
+            );
+            let _ = tx.send(res);
+        });
+
+        let this = Rc::clone(self);
+        glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
+            Ok(result) => {
+                *this.identifying.borrow_mut() = false;
+                this.sync_printer_actions();
+                match result {
+                    Ok(()) => {
+                        let toast = adw::Toast::new(&tr_fmt(
+                            "Identify signal sent to {printer}.",
+                            &[("printer", &printer_name)],
+                        ));
+                        toast.set_timeout(4);
+                        this.show_toast(toast);
+                    }
+                    Err(err) => {
+                        let err_dialog = adw::AlertDialog::builder()
+                            .heading(tr("Could Not Identify Printer"))
+                            .body(&err.message)
+                            .build();
+                        err_dialog.add_response("close", &tr("OK"));
+                        err_dialog.set_default_response(Some("close"));
+                        err_dialog.set_close_response("close");
+                        err_dialog.present(Some(&this.window));
+                    }
+                }
+                glib::ControlFlow::Break
+            }
+            Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                *this.identifying.borrow_mut() = false;
+                this.sync_printer_actions();
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
+    fn export_selected_diagnostics(self: &Rc<Self>) {
+        let Some(idx) = *self.selected_index.borrow() else {
+            return;
+        };
+        let (report, filename) = {
+            let printers = self.printers.borrow();
+            let Some(entry) = printers.get(idx) else {
+                return;
+            };
+            let details = entry.details.as_ref();
+            (
+                diagnostics::format_redacted_report(&entry.discovered, details),
+                diagnostics::suggested_filename(&entry.discovered, details),
+            )
+        };
+
+        let txt_filter = gtk::FileFilter::new();
+        txt_filter.set_name(Some(&tr("Text Documents")));
+        txt_filter.add_mime_type("text/plain");
+        txt_filter.add_pattern("*.txt");
+
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&txt_filter);
+
+        let dialog = gtk::FileDialog::builder()
+            .title(tr("Export Printer Diagnostics"))
+            .initial_name(&filename)
+            .modal(true)
+            .filters(&filters)
+            .default_filter(&txt_filter)
+            .build();
+
+        let this = Rc::clone(self);
+        dialog.save(Some(&self.window), gio::Cancellable::NONE, move |result| {
+            let Ok(file) = result else {
+                return;
+            };
+            match file.replace_contents(
+                report.as_bytes(),
+                None,
+                false,
+                gio::FileCreateFlags::REPLACE_DESTINATION,
+                gio::Cancellable::NONE,
+            ) {
+                Ok(_) => {
+                    let toast =
+                        adw::Toast::new(&tr("Diagnostics saved (sensitive details redacted)."));
+                    toast.set_timeout(4);
+                    this.show_toast(toast);
+                }
+                Err(err) => {
+                    let err_dialog = adw::AlertDialog::builder()
+                        .heading(tr("Could Not Export Diagnostics"))
+                        .body(err.message())
+                        .build();
+                    err_dialog.add_response("close", &tr("OK"));
+                    err_dialog.set_default_response(Some("close"));
+                    err_dialog.set_close_response("close");
+                    err_dialog.present(Some(&this.window));
+                }
+            }
+        });
     }
 
     fn show_manual_add_dialog(self: &Rc<Self>) {
@@ -1336,7 +1771,7 @@ impl ImprintWindow {
                     "Wait for the current print job to finish before removing this printer.",
                 ));
                 toast.set_timeout(3);
-                self.toast_overlay.add_toast(toast);
+                self.show_toast(toast);
                 return;
             }
         }
@@ -1373,8 +1808,129 @@ impl ImprintWindow {
             this.rebuild_sidebar(Some(restored_idx));
         });
 
-        self.toast_overlay.add_toast(toast);
+        self.show_toast(toast);
     }
+}
+
+pub fn register_app_actions(app: &adw::Application, imprint_win: &Rc<ImprintWindow>) {
+    let win_ref = imprint_win.window.clone();
+    let about_action = gio::SimpleAction::new("about", None);
+    about_action.connect_activate(move |_, _| {
+        show_about_dialog(&win_ref);
+    });
+    app.add_action(&about_action);
+
+    let win_for_refresh = Rc::clone(imprint_win);
+    let refresh_action = gio::SimpleAction::new("refresh", None);
+    refresh_action.connect_activate(move |_, _| {
+        win_for_refresh.start_discovery();
+    });
+    app.add_action(&refresh_action);
+    app.set_accels_for_action("app.refresh", &["<Primary>r", "F5"]);
+
+    let win_for_pdf = Rc::clone(imprint_win);
+    let open_pdf_action = gio::SimpleAction::new("open-pdf", None);
+    open_pdf_action.connect_activate(move |_, _| {
+        win_for_pdf.choose_and_print_pdf();
+    });
+    app.add_action(&open_pdf_action);
+    app.set_accels_for_action("app.open-pdf", &["<Primary>o", "<Primary>p"]);
+
+    let win_for_add = Rc::clone(imprint_win);
+    let add_printer_action = gio::SimpleAction::new("add-printer", None);
+    add_printer_action.connect_activate(move |_, _| {
+        win_for_add.open_manual_add_dialog();
+    });
+    app.add_action(&add_printer_action);
+    app.set_accels_for_action("app.add-printer", &["<Primary>n"]);
+
+    let win_for_test = Rc::clone(imprint_win);
+    let test_print_action = gio::SimpleAction::new("test-print", None);
+    test_print_action.connect_activate(move |_, _| {
+        win_for_test.trigger_test_print();
+    });
+    app.add_action(&test_print_action);
+    app.set_accels_for_action("app.test-print", &["<Primary>t"]);
+
+    let win_for_shortcuts = imprint_win.window.clone();
+    let shortcuts_action = gio::SimpleAction::new("shortcuts", None);
+    shortcuts_action.connect_activate(move |_, _| {
+        show_shortcuts_dialog(&win_for_shortcuts);
+    });
+    app.add_action(&shortcuts_action);
+    app.set_accels_for_action("app.shortcuts", &["<Primary>question"]);
+
+    let app_for_quit = app.clone();
+    let quit_action = gio::SimpleAction::new("quit", None);
+    quit_action.connect_activate(move |_, _| {
+        app_for_quit.quit();
+    });
+    app.add_action(&quit_action);
+    app.set_accels_for_action("app.quit", &["<Primary>q"]);
+}
+
+#[doc(hidden)]
+pub fn menu_actions(menu: &gio::Menu) -> Vec<String> {
+    let mut actions = Vec::new();
+    for i in 0..menu.n_items() {
+        if let Some(val) = menu.item_attribute_value(i, "action", None)
+            && let Some(act) = val.str()
+        {
+            actions.push(act.to_string());
+        }
+        if let Some(link) = menu.item_link(i, gio::MENU_LINK_SECTION)
+            && let Ok(sub) = link.downcast::<gio::Menu>()
+        {
+            actions.extend(menu_actions(&sub));
+        }
+    }
+    actions
+}
+
+fn web_interface_url(
+    discovered: &DiscoveredPrinter,
+    details: Option<&PrinterDetails>,
+) -> Option<String> {
+    details
+        .and_then(|d| d.supply_info_uri.as_deref())
+        .or(discovered.admin_url.as_deref())
+        .or_else(|| details.and_then(|d| d.more_info_uri.as_deref()))
+        .map(str::to_string)
+}
+
+fn build_printer_menu(
+    include_print_pdf: bool,
+    discovered: &DiscoveredPrinter,
+    details: Option<&PrinterDetails>,
+) -> gio::Menu {
+    let menu = gio::Menu::new();
+
+    let primary = gio::Menu::new();
+    if include_print_pdf {
+        primary.append(Some(&tr("Print PDF…")), Some("win.print-pdf"));
+    }
+    primary.append(Some(&tr("Test Print")), Some("win.test-print"));
+    if details.is_some_and(|d| d.supports_identify_printer) {
+        primary.append(Some(&tr("Identify Printer")), Some("win.identify-printer"));
+    }
+    primary.append(
+        Some(&tr("Export Diagnostics…")),
+        Some("win.export-diagnostics"),
+    );
+    menu.append_section(None, &primary);
+
+    let secondary = gio::Menu::new();
+    if web_interface_url(discovered, details).is_some() {
+        secondary.append(Some(&tr("Open Web Interface")), Some("win.open-web-ui"));
+    }
+    if discovered.is_manual {
+        secondary.append(Some(&tr("Remove Printer")), Some("win.remove-printer"));
+    }
+    if secondary.n_items() > 0 {
+        menu.append_section(None, &secondary);
+    }
+
+    menu
 }
 
 fn remove_manual_entry(printers: &mut Vec<PrinterEntry>, uri: &str) -> Option<(usize, PrinterEntry)> {
@@ -1670,5 +2226,97 @@ mod tests {
         assert_eq!(next_selection_after_removal(Some(2), 0, 2), Some(1));
         assert_eq!(next_selection_after_removal(Some(0), 2, 2), Some(0));
         assert_eq!(next_selection_after_removal(None, 0, 2), None);
+    }
+
+    fn mock_details(supports_identify: bool, web_url: Option<&str>) -> PrinterDetails {
+        PrinterDetails {
+            active_uri: "ipps://192.168.1.50:631/ipp/print".to_string(),
+            resolved_ip: "192.168.1.50".to_string(),
+            name: Some("Example Printer".to_string()),
+            make_and_model: Some("Example Printer".to_string()),
+            info: None,
+            location: None,
+            uuid: None,
+            firmware: None,
+            supply_info_uri: web_url.map(str::to_string),
+            more_info_uri: None,
+            state: PrinterState::Idle,
+            state_reasons: None,
+            color_mode_default: None,
+            document_formats: Some("image/pwg-raster".to_string()),
+            pwg_resolutions: None,
+            printer_resolutions: None,
+            urf_supported: None,
+            color_modes: None,
+            sides_supported: None,
+            sides_default: None,
+            print_qualities: None,
+            print_quality_default: None,
+            media_types: None,
+            media_type_default: None,
+            media_supported: None,
+            media_ready: None,
+            media_default: None,
+            pwg_raster_types: None,
+            copies_max: 99,
+            supports_create_job: true,
+            operations_supported: None,
+            identify_actions: supports_identify.then(|| "flash".to_string()),
+            supports_identify_printer: supports_identify,
+            markers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn test_build_printer_menu_all_capabilities() {
+        let entry = mock_entry("Manual", "ipps://192.168.1.50:631/ipp/print", true, Some("u1"));
+        let details = mock_details(true, Some("http://192.168.1.50/"));
+
+        let ctx_menu = build_printer_menu(true, &entry.discovered, Some(&details));
+        assert_eq!(
+            menu_actions(&ctx_menu),
+            vec![
+                "win.print-pdf",
+                "win.test-print",
+                "win.identify-printer",
+                "win.export-diagnostics",
+                "win.open-web-ui",
+                "win.remove-printer",
+            ]
+        );
+
+        let more_menu = build_printer_menu(false, &entry.discovered, Some(&details));
+        assert_eq!(
+            menu_actions(&more_menu),
+            vec![
+                "win.test-print",
+                "win.identify-printer",
+                "win.export-diagnostics",
+                "win.open-web-ui",
+                "win.remove-printer",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_build_printer_menu_hides_optional_actions_when_unsupported() {
+        let entry = mock_entry("Discovered", "ipps://192.168.1.51:631/ipp/print", false, Some("u2"));
+        let details = mock_details(false, None);
+
+        let ctx_menu = build_printer_menu(true, &entry.discovered, Some(&details));
+        assert_eq!(
+            menu_actions(&ctx_menu),
+            vec![
+                "win.print-pdf",
+                "win.test-print",
+                "win.export-diagnostics",
+            ]
+        );
+
+        let more_menu = build_printer_menu(false, &entry.discovered, Some(&details));
+        assert_eq!(
+            menu_actions(&more_menu),
+            vec!["win.test-print", "win.export-diagnostics"]
+        );
     }
 }

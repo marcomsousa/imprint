@@ -1,10 +1,4 @@
-mod cups;
-mod i18n;
-mod pdf;
-mod print_dialog;
-mod storage;
-mod test_page;
-mod window;
+use imprint::{cups, diagnostics, i18n, pdf, test_page, window};
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -382,6 +376,64 @@ fn run_cli_print_pdf(args: &[String], pos: usize) -> std::process::ExitCode {
     }
 }
 
+fn run_cli_diagnostics(target: Option<&str>) -> std::process::ExitCode {
+    let Some(target) = target else {
+        eprintln!("Usage: imprint --diagnostics <ip-or-uri>");
+        return std::process::ExitCode::FAILURE;
+    };
+
+    let (uri, fallback, host) = match cups::normalize_manual_uri(target) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("Invalid target '{target}': {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    let is_ipps = uri.starts_with("ipps://");
+    let details = match cups::probe_printer(&uri, fallback.as_deref(), 5000) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("Error probing {target}: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    let discovered = cups::DiscoveredPrinter {
+        name: details
+            .make_and_model
+            .clone()
+            .or_else(|| details.name.clone())
+            .unwrap_or_else(|| host.clone()),
+        uri: details.active_uri.clone(),
+        fallback_uri: fallback,
+        host,
+        port: 631,
+        resource: "/ipp/print".to_string(),
+        make_and_model: details.make_and_model.clone(),
+        uuid: details.uuid.clone(),
+        location: details.location.clone(),
+        admin_url: details.supply_info_uri.clone(),
+        pdl: details.document_formats.clone(),
+        supports_color: details
+            .color_modes
+            .as_deref()
+            .is_some_and(|c| c.contains("color")),
+        supports_duplex: details
+            .sides_supported
+            .as_deref()
+            .is_some_and(|s| s.contains("two-sided")),
+        is_ipps,
+        is_manual: true,
+    };
+
+    print!(
+        "{}",
+        diagnostics::format_redacted_report(&discovered, Some(&details))
+    );
+    std::process::ExitCode::SUCCESS
+}
+
 fn ensure_window(
     app: &adw::Application,
     slot: &Rc<RefCell<Option<Rc<window::ImprintWindow>>>>,
@@ -392,61 +444,7 @@ fn ensure_window(
     }
 
     let imprint_win = window::ImprintWindow::new(app);
-    let win_ref = imprint_win.window.clone();
-
-    let about_action = gio::SimpleAction::new("about", None);
-    about_action.connect_activate(move |_, _| {
-        window::show_about_dialog(&win_ref);
-    });
-    app.add_action(&about_action);
-
-    let win_for_refresh = Rc::clone(&imprint_win);
-    let refresh_action = gio::SimpleAction::new("refresh", None);
-    refresh_action.connect_activate(move |_, _| {
-        win_for_refresh.start_discovery();
-    });
-    app.add_action(&refresh_action);
-    app.set_accels_for_action("app.refresh", &["<Primary>r", "F5"]);
-
-    let win_for_pdf = Rc::clone(&imprint_win);
-    let open_pdf_action = gio::SimpleAction::new("open-pdf", None);
-    open_pdf_action.connect_activate(move |_, _| {
-        win_for_pdf.choose_and_print_pdf();
-    });
-    app.add_action(&open_pdf_action);
-    app.set_accels_for_action("app.open-pdf", &["<Primary>o", "<Primary>p"]);
-
-    let win_for_add = Rc::clone(&imprint_win);
-    let add_printer_action = gio::SimpleAction::new("add-printer", None);
-    add_printer_action.connect_activate(move |_, _| {
-        win_for_add.open_manual_add_dialog();
-    });
-    app.add_action(&add_printer_action);
-    app.set_accels_for_action("app.add-printer", &["<Primary>n"]);
-
-    let win_for_test = Rc::clone(&imprint_win);
-    let test_print_action = gio::SimpleAction::new("test-print", None);
-    test_print_action.connect_activate(move |_, _| {
-        win_for_test.trigger_test_print();
-    });
-    app.add_action(&test_print_action);
-    app.set_accels_for_action("app.test-print", &["<Primary>t"]);
-
-    let win_for_shortcuts = imprint_win.window.clone();
-    let shortcuts_action = gio::SimpleAction::new("shortcuts", None);
-    shortcuts_action.connect_activate(move |_, _| {
-        window::show_shortcuts_dialog(&win_for_shortcuts);
-    });
-    app.add_action(&shortcuts_action);
-    app.set_accels_for_action("app.shortcuts", &["<Primary>question"]);
-
-    let app_for_quit = app.clone();
-    let quit_action = gio::SimpleAction::new("quit", None);
-    quit_action.connect_activate(move |_, _| {
-        app_for_quit.quit();
-    });
-    app.add_action(&quit_action);
-    app.set_accels_for_action("app.quit", &["<Primary>q"]);
+    window::register_app_actions(app, &imprint_win);
 
     *slot.borrow_mut() = Some(Rc::clone(&imprint_win));
     imprint_win.window.present();
@@ -488,6 +486,18 @@ fn main() -> glib::ExitCode {
     }
     if let Some(pos) = args.iter().position(|a| a == "--print-pdf") {
         let code = run_cli_print_pdf(&args, pos);
+        return if code == std::process::ExitCode::SUCCESS {
+            glib::ExitCode::SUCCESS
+        } else {
+            glib::ExitCode::FAILURE
+        };
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--diagnostics") {
+        let target = args
+            .get(pos + 1)
+            .map(String::as_str)
+            .filter(|s| !s.starts_with('-'));
+        let code = run_cli_diagnostics(target);
         return if code == std::process::ExitCode::SUCCESS {
             glib::ExitCode::SUCCESS
         } else {

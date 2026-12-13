@@ -586,6 +586,9 @@ mod tests {
             pwg_raster_types: Some("srgb_8, sgray_8".to_string()),
             copies_max: 99,
             supports_create_job: true,
+            operations_supported: None,
+            identify_actions: None,
+            supports_identify_printer: false,
             markers: vec![
                 MarkerInfo {
                     name: "Black".to_string(),

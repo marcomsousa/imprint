@@ -5,6 +5,15 @@
 
 Modern GTK4 + Libadwaita desktop application for direct, driverless IPP/IPPS network printer discovery and printing, powered by **libcups 3.0** and **Rust (`gtk4-rs`)**.
 
+![Imprint main window showing live printer status and IPP capabilities](data/screenshots/main-window.png)
+
+<details>
+<summary>PDF Print Preview & dynamic IPP printer options screenshot</summary>
+
+![Imprint interactive PDF Print Preview with live IPP printer options](data/screenshots/print-preview.png)
+
+</details>
+
 ## Features
 
 - **DNS-SD Discovery (`libcups 3.0`):** Discovers `_ipps._tcp` and `_ipp._tcp` printers via Avahi/mDNS, deduplicates multi-interface IPv4/IPv6 advertisements by UUID, and prefers `ipps://` with automatic `ipp://` fallback.

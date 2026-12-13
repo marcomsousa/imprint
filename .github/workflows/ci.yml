@@ -78,20 +78,19 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Run Rust unit tests
-        run: cargo test --verbose
-
-      - name: Build release binary
-        run: cargo build --release --verbose
-
-      - name: Run mock IPP integration tests (ippeveprinter)
+      - name: Start D-Bus and Avahi for mock IPP tests
         run: |
           mkdir -p /run/dbus
           dbus-uuidgen --ensure
           dbus-daemon --system --fork
           avahi-daemon --daemonize --no-rlimits --no-drop-root --no-chroot
           avahi-daemon -c
-          ./tests/mock_ipp_test.sh ./target/release/imprint
+
+      - name: Run Rust unit & mock IPP integration tests
+        run: cargo test --verbose
+
+      - name: Build and test release binary against mock IPP
+        run: cargo test --release --test mock_ipp --verbose
 
   test-and-mock-ipp-aarch64:
     name: Build, Unit Tests, Clippy & Mock IPP (aarch64)
@@ -156,20 +155,19 @@ jobs:
       - name: Run Clippy (aarch64)
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Run Rust unit tests (aarch64)
-        run: cargo test --verbose
-
-      - name: Build release binary (aarch64)
-        run: cargo build --release --verbose
-
-      - name: Run mock IPP integration tests (aarch64)
+      - name: Start D-Bus and Avahi for mock IPP tests (aarch64)
         run: |
           mkdir -p /run/dbus
           dbus-uuidgen --ensure
           dbus-daemon --system --fork
           avahi-daemon --daemonize --no-rlimits --no-drop-root --no-chroot
           avahi-daemon -c
-          ./tests/mock_ipp_test.sh ./target/release/imprint
+
+      - name: Run Rust unit & mock IPP integration tests (aarch64)
+        run: cargo test --verbose
+
+      - name: Build and test release binary against mock IPP (aarch64)
+        run: cargo test --release --test mock_ipp --verbose
 
   verify-metadata-and-sources:
     name: Verify Version, Changelog & Cargo Sources

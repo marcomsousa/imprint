@@ -1,62 +1,76 @@
-# Imprint
+# <img src="data/icons/hicolor/scalable/apps/io.github.marcomsousa.Imprint.svg" width="44" height="44" align="absmiddle" alt="Imprint icon" /> Imprint
 
 [![Latest Release](https://img.shields.io/github/v/release/marcomsousa/imprint)](https://github.com/marcomsousa/imprint/releases/latest)
 [![GitHub Downloads](https://img.shields.io/github/downloads/marcomsousa/imprint/total)](https://github.com/marcomsousa/imprint/releases)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 
-Modern GTK4 + Libadwaita desktop application for direct, driverless IPP/IPPS network printer discovery and printing, powered by **libcups 3.0** and **Rust (`gtk4-rs`)**.
+**Print directly to network printers on Linux — no drivers, no CUPS setup, and no system changes required.**
 
-![Imprint main window showing live printer status and IPP capabilities](data/screenshots/main-window.png)
+Imprint talks straight to modern Wi-Fi and Ethernet printers from a self-contained user-space Flatpak. Open the app, pick your printer, and print a PDF or diagnostic test page — without installing vendor driver packages, configuring PPD files, or running a host CUPS daemon.
 
-<details>
-<summary>PDF Print Preview & dynamic IPP printer options screenshot</summary>
+![Imprint main window showing live printer status, ink levels, and capabilities](data/screenshots/main-window.png)
+
+## Great for Immutable & Atomic Linux
+
+Because Imprint bundles everything it needs in user space and communicates directly with network printers, you never have to layer printing packages with `rpm-ostree`, unlock your root filesystem, install `.deb`/`.rpm` vendor blobs, or worry about OS updates breaking your printer setup:
+
+- **Fedora Atomic Desktops** — Silverblue, Kinoite, Sway Atomic
+- **Universal Blue** — Bazzite, Bluefin, Aurora
+- **SteamOS** — Steam Deck Desktop Mode
+- **openSUSE Aeon & Kalpa**
+- **Vanilla OS & NixOS** *(and works just as cleanly on Ubuntu, Debian, Arch, Fedora, and any distro with Flatpak)*
+
+> **Compatible printers:** Works with nearly any modern Wi-Fi or Ethernet printer supporting **AirPrint**, **Mopria**, or **IPP Everywhere** (HP, Brother, Canon, Epson, Lexmark, Ricoh, Kyocera, and more). Automatic discovery uses local mDNS/Avahi, and if mDNS is unavailable (or your printer is on another subnet), you can connect directly by IP address or `ipp(s)://` URI.
+
+## Install
+
+Installs per-user with **no `sudo` or system configuration**, and updates automatically via GNOME Software, KDE Discover, or `flatpak update` from the GPG-signed OSTree repository:
+
+- **Graphical:** Download [`imprint.flatpakref`](https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref) and open it with GNOME Software or KDE Discover.
+- **Terminal:**
+  ```bash
+  flatpak install --user https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref
+  flatpak run io.github.marcomsousa.Imprint
+  ```
+
+## What You Can Do
 
 ![Imprint interactive PDF Print Preview with live IPP printer options](data/screenshots/print-preview.png)
 
-</details>
+- **Zero-setup discovery & saved printers:** Automatically finds IPP/IPPS printers on your local network (deduplicating IPv4/IPv6 and multi-interface advertisements), or lets you add any printer by IP address or URI — saved across restarts with Undo on removal.
+- **Live ink, toner & printer health:** Inspect ink and toner levels, printer status, firmware details, and supported capabilities, or open your printer's web interface in one click.
+- **Interactive PDF printing:** Open PDFs from the desktop file chooser, drag-and-drop, or "Open With Imprint" — including **password-protected PDFs** — with a live Print Preview (zoom, drag-to-pan, grayscale preview) and real printer options (copies, custom page ranges, color/monochrome, duplex, paper size, media type, print quality, orientation, scaling, and up to 600 dpi).
+- **Test Print & Identify Printer:** Print a built-in diagnostic test sheet to verify alignment, colors, and ink health, or trigger your printer's beep/display alert to identify the physical device.
+- **Privacy-first sandbox & safe diagnostics:** Imprint never requests full home-directory access (`xdg-desktop-portal` opens only the PDFs you choose), and one-click **Export Diagnostics…** redacts local IPs, hostnames, and UUIDs before sharing bug reports.
+- **Multilingual & keyboard-friendly:** Translated into English, Spanish, Portuguese, French, and German, with full keyboard shortcuts (`Ctrl+?`).
 
-## Features
+## CLI Usage
 
-- **DNS-SD Discovery (`libcups 3.0`):** Discovers `_ipps._tcp` and `_ipp._tcp` printers via Avahi/mDNS, deduplicates multi-interface IPv4/IPv6 advertisements by UUID, and prefers `ipps://` with automatic `ipp://` fallback.
-- **Live IPP Capability Probing (`Get-Printer-Attributes`):** Queries model, firmware, resolved IP address, live state, ink/toner marker levels and colors, supported document formats (`image/pwg-raster`, `image/urf`, `image/jpeg`, `application/pdf`), PWG Raster & printer resolutions, color modes (including `auto` and `auto-monochrome`), duplex modes, print qualities, and media types.
-- **PDF File Printing, Live Preview & Printer Options:** Open PDF files via the XDG portal (`GtkFileDialog`), drag-and-drop, or file association, inspect paginated live previews (`poppler-glib` with page navigation, zoom, grayscale preview, orientation, and scaling), and configure live IPP printer options (copies, custom page range, color mode, duplex, paper size, media type, print quality, and DPI up to 600 dpi) before streaming directly over IPP.
-- **Direct Driverless Test Print:** Renders a vector diagnostic test page with Cairo and submits it directly as PWG Raster (`image/pwg-raster`) or Apple Raster (`image/urf`) via IPP `Create-Job`/`Send-Document` (with `Print-Job` fallback), without PPDs or a host CUPS daemon.
-- **Manual IP / URI Lookup:** Add and probe any printer directly by IP address, hostname, or `ipp(s)://` URI.
-- **Headless CLI Verification Mode:** Run `--discover-cli`, `--probe <uri>`, `--test-print <uri>`, or `--print-pdf <uri> <file.pdf>` directly from the terminal.
-
-See [CHANGELOG.md](CHANGELOG.md) for release history.
-
-## Installing via Flatpak (Automatic Updates)
-
-Install once from [GitHub Releases](https://github.com/marcomsousa/imprint/releases/latest) — Imprint is fetched from the GPG-signed GitHub Pages OSTree repository and updates arrive automatically via `flatpak update`, GNOME Software, or KDE Discover without cloning or building:
-
-```bash
-flatpak install --user https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref
-flatpak run io.github.marcomsousa.Imprint
-```
-
-## Building & Running via Flatpak
-
-Requirements: `org.flatpak.Builder`, `org.gnome.Platform//51`, `org.gnome.Sdk//51`, and `org.freedesktop.Sdk.Extension.rust-stable//26.08`.
-
-```bash
-flatpak run org.flatpak.Builder --user --install --force-clean builddir io.github.marcomsousa.Imprint.yml
-```
-
-Run the GUI:
-
-```bash
-flatpak run io.github.marcomsousa.Imprint
-```
-
-Run CLI network discovery, probing, or dry-run test print inside the sandbox:
+Imprint also supports headless terminal commands for discovery, inspection, redacted bug-report diagnostics, and dry-run or direct printing inside the Flatpak sandbox:
 
 ```bash
 flatpak run io.github.marcomsousa.Imprint --discover-cli
 flatpak run io.github.marcomsousa.Imprint --probe 192.168.1.50
+flatpak run io.github.marcomsousa.Imprint --diagnostics 192.168.1.50
 flatpak run io.github.marcomsousa.Imprint --test-print 192.168.1.50 --dry-run
 flatpak run io.github.marcomsousa.Imprint --print-pdf 192.168.1.50 /path/to/document.pdf --dry-run
 ```
 
-## License
+## How It Works
 
-Licensed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`). See [LICENSE](LICENSE).
+Imprint is built with **Rust**, **GTK4**, and **Libadwaita**, bundling **libcups 3.0** for direct DNS-SD/mDNS discovery and driverless IPP/IPPS printing (streaming `application/pdf`, PWG Raster, or Apple Raster URF), **Poppler** (`poppler-glib`) for PDF rendering and password unlocking, and **Cairo** for vector diagnostic test pages — without depending on a host CUPS daemon or legacy PPD drivers.
+
+## Building from Source
+
+Requires `org.flatpak.Builder`, `org.gnome.Platform//51`, `org.gnome.Sdk//51`, and `org.freedesktop.Sdk.Extension.rust-stable//26.08`:
+
+```bash
+flatpak run org.flatpak.Builder --user --install --force-clean builddir io.github.marcomsousa.Imprint.yml
+flatpak run io.github.marcomsousa.Imprint
+```
+
+## Contributing, Changelog & License
+
+- **Contributing:** Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and development workflow.
+- **Release history:** See [CHANGELOG.md](CHANGELOG.md).
+- **License:** Licensed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`). See [LICENSE](LICENSE).

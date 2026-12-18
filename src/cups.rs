@@ -1940,4 +1940,32 @@ mod tests {
         assert_eq!(friendly_media_label("iso_a4_210x297mm"), "A4 (210 × 297 mm)");
         assert_eq!(friendly_media_label("na_letter_8.5x11in"), "US Letter (216 × 279 mm)");
     }
+
+    #[test]
+    fn test_probe_printer_respects_http_read_timeout() {
+        let listener =
+            std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind silent test port");
+        let port = listener.local_addr().expect("local addr").port();
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+
+        let server = std::thread::spawn(move || {
+            if let Ok((_stream, _)) = listener.accept() {
+                let _ = stop_rx.recv_timeout(std::time::Duration::from_secs(10));
+            }
+        });
+
+        let uri = format!("ipp://127.0.0.1:{port}/ipp/print");
+        let start = std::time::Instant::now();
+        let res = probe_printer(&uri, None, 500);
+        let elapsed = start.elapsed();
+
+        let _ = stop_tx.send(());
+        let _ = server.join();
+
+        assert!(res.is_err(), "silent peer should fail probe_printer");
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "probe_printer should honor HTTP I/O timeout instead of 60s default (took {elapsed:?})"
+        );
+    }
 }

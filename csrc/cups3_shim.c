@@ -905,7 +905,7 @@ static http_t *connect_uri_mdns_aware(
         }
     }
 
-    return httpConnectURI(
+    http_t *http = httpConnectURI(
         connect_uri_out,
         host_out,
         host_len,
@@ -917,6 +917,15 @@ static http_t *connect_uri_mdns_aware(
         NULL,
         false
     );
+    if (http && timeout_ms > 0) {
+        /* httpConnectURI only bounds TCP connect; also bound HTTP reads/writes/flushes. */
+        double timeout_sec = (double)timeout_ms / 1000.0;
+        if (timeout_sec < 0.1) {
+            timeout_sec = 0.1;
+        }
+        httpSetTimeout(http, timeout_sec, NULL, NULL);
+    }
+    return http;
 }
 
 int imprint_probe_printer(

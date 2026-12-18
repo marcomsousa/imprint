@@ -620,6 +620,8 @@ fn run_ui_scenarios(
         fs::create_dir_all(&spool).expect("create spool dir");
         fs::set_permissions(&spool, fs::Permissions::from_mode(0o700))
             .expect("chmod 0700 spool dir");
+        let log_path = spool_root.join("ippeveprinter.log");
+        let log_file = fs::File::create(&log_path).expect("create ippeveprinter log");
         let port = free_port();
         let name = format!("ImprintUILive-{}", std::process::id());
         let child = Command::new("ippeveprinter")
@@ -627,8 +629,8 @@ fn run_ui_scenarios(
             .arg(&spool)
             .args(["-k", "-M", "Imprint", "-m", "ImprintUITest", "-f", "image/pwg-raster"])
             .arg(&name)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(log_file.try_clone().expect("clone ippeveprinter log"))
+            .stderr(log_file)
             .spawn()
             .expect("spawn ippeveprinter");
         let _guard = ChildGuard { child };
@@ -644,7 +646,11 @@ fn run_ui_scenarios(
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        assert!(ready, "ephemeral ippeveprinter did not become ready on port {port}");
+        assert!(
+            ready,
+            "ephemeral ippeveprinter did not become ready on port {port}; log:\n{}",
+            fs::read_to_string(&log_path).unwrap_or_default()
+        );
         let (live_disc, _) = make_printer(
             "ImprintUITest",
             &live_uri,
@@ -654,14 +660,36 @@ fn run_ui_scenarios(
             "image/pwg-raster",
         );
         win.add_or_select_printer_for_test(live_disc, None);
+        assert!(
+            pump_until(15_000, || {
+                win.detail_stack().visible_child_name().as_deref() == Some("details")
+                    && win.reprobe_button().is_sensitive()
+                    && win.is_window_action_enabled("test-print")
+            }),
+            "Initial live ippeveprinter auto-probe should populate details and enable test-print (stack={:?}, reprobe_sensitive={}); ippeveprinter log:\n{}",
+            win.detail_stack().visible_child_name(),
+            win.reprobe_button().is_sensitive(),
+            fs::read_to_string(&log_path).unwrap_or_default()
+        );
+
+        // Trigger an explicit reprobe, and verify a duplicate in-flight click is deduplicated.
+        win.reprobe_button().emit_clicked();
+        assert_eq!(
+            win.detail_stack().visible_child_name().as_deref(),
+            Some("loading")
+        );
+        assert!(!win.reprobe_button().is_sensitive());
         win.reprobe_button().emit_clicked();
         assert!(
             pump_until(15_000, || {
                 win.detail_stack().visible_child_name().as_deref() == Some("details")
+                    && win.reprobe_button().is_sensitive()
                     && win.is_window_action_enabled("test-print")
             }),
-            "Live ippeveprinter reprobe should populate details and enable test-print (stack={:?})",
-            win.detail_stack().visible_child_name()
+            "Live ippeveprinter reprobe should populate details and enable test-print (stack={:?}, reprobe_sensitive={}); ippeveprinter log:\n{}",
+            win.detail_stack().visible_child_name(),
+            win.reprobe_button().is_sensitive(),
+            fs::read_to_string(&log_path).unwrap_or_default()
         );
 
         // Full Test Print dry-run against the live mock (no job is ever submitted).

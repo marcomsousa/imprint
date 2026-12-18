@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -55,6 +55,8 @@ pub struct ImprintWindow {
     discovering: Rc<RefCell<bool>>,
     printing: Rc<RefCell<bool>>,
     identifying: Rc<RefCell<bool>>,
+    probe_generation: Cell<u64>,
+    probing_uri: RefCell<Option<String>>,
 }
 
 impl ImprintWindow {
@@ -298,6 +300,8 @@ impl ImprintWindow {
             discovering: Rc::new(RefCell::new(false)),
             printing: Rc::new(RefCell::new(false)),
             identifying: Rc::new(RefCell::new(false)),
+            probe_generation: Cell::new(0),
+            probing_uri: RefCell::new(None),
         });
 
         state.wire_signals(
@@ -715,6 +719,8 @@ impl ImprintWindow {
 
         let printers = self.printers.borrow();
         if printers.is_empty() {
+            drop(printers);
+            self.cancel_active_probe();
             self.sidebar_stack.set_visible_child_name("empty");
             self.detail_stack.set_visible_child_name("placeholder");
             self.detail_page.set_title(&tr("Printer Details"));
@@ -794,6 +800,13 @@ impl ImprintWindow {
         }
     }
 
+    fn cancel_active_probe(&self) {
+        self.probe_generation
+            .set(self.probe_generation.get().wrapping_add(1));
+        *self.probing_uri.borrow_mut() = None;
+        self.reprobe_button.set_sensitive(true);
+    }
+
     fn on_printer_selected(self: &Rc<Self>, idx: usize) {
         let len = self.printers.borrow().len();
         if idx >= len {
@@ -804,31 +817,51 @@ impl ImprintWindow {
         self.reprobe_button.set_visible(true);
         self.sync_printer_actions();
 
-        let name = self.printers.borrow()[idx].discovered.name.clone();
+        let (name, cached_entry) = {
+            let printers = self.printers.borrow();
+            let entry = &printers[idx];
+            (
+                entry.discovered.name.clone(),
+                entry
+                    .details
+                    .as_ref()
+                    .map(|details| (entry.discovered.clone(), details.clone())),
+            )
+        };
         self.detail_page.set_title(&name);
 
-        let cached_details = self.printers.borrow()[idx].details.clone();
-        if let Some(details) = cached_details {
-            self.render_details(&self.printers.borrow()[idx].discovered, &details);
+        if let Some((discovered, details)) = cached_entry {
+            self.cancel_active_probe();
+            self.render_details(&discovered, &details);
         } else {
             self.probe_printer_at(idx, false);
         }
     }
 
     fn probe_printer_at(self: &Rc<Self>, idx: usize, force_refresh: bool) {
-        let discovered = {
+        let (discovered, cached_details) = {
             let printers = self.printers.borrow();
             let Some(entry) = printers.get(idx) else {
                 return;
             };
-            if !force_refresh
-                && let Some(details) = &entry.details
-            {
-                self.render_details(&entry.discovered, details);
-                return;
-            }
-            entry.discovered.clone()
+            let cached = (!force_refresh).then(|| entry.details.clone()).flatten();
+            (entry.discovered.clone(), cached)
         };
+        if let Some(details) = cached_details {
+            self.cancel_active_probe();
+            self.render_details(&discovered, &details);
+            return;
+        }
+
+        if self.probing_uri.borrow().as_deref() == Some(discovered.uri.as_str()) {
+            self.detail_stack.set_visible_child_name("loading");
+            self.reprobe_button.set_sensitive(false);
+            return;
+        }
+
+        let generation = self.probe_generation.get().wrapping_add(1);
+        self.probe_generation.set(generation);
+        *self.probing_uri.borrow_mut() = Some(discovered.uri.clone());
 
         self.detail_stack.set_visible_child_name("loading");
         self.reprobe_button.set_sensitive(false);
@@ -846,7 +879,11 @@ impl ImprintWindow {
         let this = Rc::clone(self);
         glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
             Ok(result) => {
-                this.reprobe_button.set_sensitive(true);
+                let is_current = this.probe_generation.get() == generation;
+                if is_current {
+                    *this.probing_uri.borrow_mut() = None;
+                    this.reprobe_button.set_sensitive(true);
+                }
                 let target_idx = this.printers.borrow().iter().position(|e| {
                     e.discovered.uri == discovered.uri
                         && e.discovered.is_manual == discovered.is_manual
@@ -857,16 +894,19 @@ impl ImprintWindow {
                             if let Some(entry) = this.printers.borrow_mut().get_mut(current_idx) {
                                 entry.details = Some(details.clone());
                             }
-                            if *this.selected_index.borrow() == Some(current_idx) {
+                            if is_current && *this.selected_index.borrow() == Some(current_idx) {
                                 this.render_details(&discovered, &details);
                             }
                         }
-                        if let Some(pending_path) = this.pending_pdf.borrow_mut().take() {
+                        if is_current
+                            && let Some(pending_path) = this.pending_pdf.borrow_mut().take()
+                        {
                             this.open_pdf_file(pending_path);
                         }
                     }
                     Err(err) => {
-                        if let Some(current_idx) = target_idx
+                        if is_current
+                            && let Some(current_idx) = target_idx
                             && *this.selected_index.borrow() == Some(current_idx)
                         {
                             this.sync_printer_actions();
@@ -883,7 +923,10 @@ impl ImprintWindow {
             }
             Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
             Err(mpsc::TryRecvError::Disconnected) => {
-                this.reprobe_button.set_sensitive(true);
+                if this.probe_generation.get() == generation {
+                    *this.probing_uri.borrow_mut() = None;
+                    this.reprobe_button.set_sensitive(true);
+                }
                 glib::ControlFlow::Break
             }
         });

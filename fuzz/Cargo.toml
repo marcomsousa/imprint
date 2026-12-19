@@ -1,0 +1,31 @@
+[package]
+name = "imprint-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.imprint]
+path = ".."
+
+[[bin]]
+name = "fuzz_uri_parser"
+path = "fuzz_targets/fuzz_uri_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_page_range"
+path = "fuzz_targets/fuzz_page_range.rs"
+test = false
+doc = false
+bench = false

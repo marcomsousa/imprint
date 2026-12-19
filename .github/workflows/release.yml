@@ -5,10 +5,7 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
-  pages: write
-  id-token: write
+permissions: {}
 
 concurrency:
   group: pages
@@ -18,9 +15,15 @@ jobs:
   build-and-release:
     name: Build Signed Flatpak Repo & Publish Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Verify release metadata and extract CHANGELOG notes
         env:
@@ -119,6 +122,10 @@ jobs:
           GPGKey=${PUBKEY_B64}
           EOF
 
+          gpg --homedir "$GNUPGHOME" --batch --yes --armor --local-user "$KEY_ID" \
+            --detach-sign --output imprint.flatpakref.asc imprint.flatpakref
+          gpg --homedir "$GNUPGHOME" --verify imprint.flatpakref.asc imprint.flatpakref
+
           cat > pages/imprint.flatpakrepo <<EOF
           [Flatpak Repo]
           Title=Imprint
@@ -180,10 +187,15 @@ jobs:
           grep -q "Usage: imprint --test-print" <<<"$SMOKE_OUT"
 
       - name: Upload GitHub Pages artifact
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
         with:
           path: pages
           include-hidden-files: true
+
+      - name: Generate SLSA build provenance attestation
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: imprint.flatpakref
 
       - name: Create or update GitHub Release with imprint.flatpakref
         env:
@@ -192,9 +204,9 @@ jobs:
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "Imprint $TAG" --notes-file /tmp/release-notes.md
-            gh release upload "$TAG" imprint.flatpakref --clobber
+            gh release upload "$TAG" imprint.flatpakref imprint.flatpakref.asc --clobber
           else
-            gh release create "$TAG" imprint.flatpakref \
+            gh release create "$TAG" imprint.flatpakref imprint.flatpakref.asc \
               --title "Imprint $TAG" --notes-file /tmp/release-notes.md
           fi
 
@@ -202,10 +214,13 @@ jobs:
     name: Deploy GitHub Pages Flatpak Repository
     needs: build-and-release
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1

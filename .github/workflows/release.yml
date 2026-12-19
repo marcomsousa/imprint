@@ -65,7 +65,14 @@ jobs:
               "flatpak install --user https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref\n"
               "flatpak run io.github.marcomsousa.Imprint\n"
               "```\n\n"
-              "Once installed via `imprint.flatpakref`, updates arrive automatically via `flatpak update`, GNOME Software, or KDE Discover from the GPG-signed GitHub Pages OSTree repository.\n"
+              "Once installed via `imprint.flatpakref`, updates arrive automatically via `flatpak update`, GNOME Software, or KDE Discover from the GPG-signed GitHub Pages OSTree repository.\n\n"
+              "### Verify Signature & Build Provenance\n\n"
+              "```bash\n"
+              "# Verify detached GPG signature using the key embedded in imprint.flatpakref\n"
+              "gpg --verify imprint.flatpakref.asc imprint.flatpakref\n\n"
+              "# Verify SLSA build provenance attestation via GitHub CLI\n"
+              "gh attestation verify imprint.flatpakref -R marcomsousa/imprint\n"
+              "```\n"
           )
           Path("/tmp/release-notes.md").write_text(notes + install_note, encoding="utf-8")
           print(f"Extracted release notes for {tag} ({len(notes)} chars)")
@@ -197,18 +204,17 @@ jobs:
         with:
           subject-path: imprint.flatpakref
 
-      - name: Create or update GitHub Release with imprint.flatpakref
+      - name: Create GitHub Release with signed imprint.flatpakref
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "Imprint $TAG" --notes-file /tmp/release-notes.md
-            gh release upload "$TAG" imprint.flatpakref imprint.flatpakref.asc --clobber
-          else
-            gh release create "$TAG" imprint.flatpakref imprint.flatpakref.asc \
-              --title "Imprint $TAG" --notes-file /tmp/release-notes.md
+            echo "Error: Release $TAG already exists. Immutable releases cannot be modified in place; cut a new patch tag instead." >&2
+            exit 1
           fi
+          gh release create "$TAG" imprint.flatpakref imprint.flatpakref.asc \
+            --title "Imprint $TAG" --notes-file /tmp/release-notes.md
 
   deploy-pages:
     name: Deploy GitHub Pages Flatpak Repository

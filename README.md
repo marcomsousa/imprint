@@ -3,6 +3,8 @@
 [![Latest Release](https://img.shields.io/github/v/release/marcomsousa/imprint)](https://github.com/marcomsousa/imprint/releases/latest)
 [![GitHub Downloads](https://img.shields.io/github/downloads/marcomsousa/imprint/total)](https://github.com/marcomsousa/imprint/releases)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/marcomsousa/imprint/badge)](https://scorecard.dev/viewer/?uri=github.com/marcomsousa/imprint)
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fmarcomsousa%2Fimprint.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2Fmarcomsousa%2Fimprint?ref=badge_shield)
 
 **Print directly to network printers on Linux — no drivers, no CUPS setup, and no system changes required.**
 

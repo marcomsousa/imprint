@@ -36,11 +36,13 @@ jobs:
             avahi dbus-daemon git-core python3
 
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Cache libcups 3.0.5
         id: cache-libcups
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: /opt/libcups-3.0.5
           key: libcups-3.0.5-fedora-v1
@@ -65,7 +67,7 @@ jobs:
           rm -rf /tmp/libcups-3.0.5 /tmp/libcups-3.0.5.tar.gz
 
       - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -113,11 +115,13 @@ jobs:
             avahi dbus-daemon git-core python3
 
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Cache libcups 3.0.5 (aarch64)
         id: cache-libcups-arm
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: /opt/libcups-3.0.5
           key: libcups-3.0.5-fedora-aarch64-v1
@@ -142,7 +146,7 @@ jobs:
           rm -rf /tmp/libcups-3.0.5 /tmp/libcups-3.0.5.tar.gz
 
       - name: Cache Cargo registry and build artifacts (aarch64)
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -174,7 +178,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Verify cargo-sources.json matches Cargo.lock
         run: |

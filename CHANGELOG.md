@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-19
+
+### Added
+- **Security & compliance tooling:** Added OpenSSF Scorecard workflow and README badge, FOSSA license compliance badge, `SECURITY.md` disclosure policy, CodeQL SAST workflows (`rust`, `c-cpp` for `csrc/*.c`, and `actions`), and standalone `cargo-fuzz` targets under `fuzz/` (#21, #22, #23, #24).
+- **Release artifact verification:** Added detached GPG signature (`imprint.flatpakref.asc`), SLSA build provenance attestation (`actions/attest-build-provenance`), and Immutable Release guards in `.github/workflows/release.yml` (#22, #23).
+
+### Changed
+- Refocused `README.md` on driverless printing and immutable/atomic Linux desktops (#18).
+- Hardened GitHub Actions workflows with 40-char commit SHA pinning, least-privilege token permissions, and `persist-credentials: false` (#22).
+
+### Fixed
+- Bounded HTTP I/O timeouts in `csrc/cups3_shim.c` and deduplicated concurrent printer probes in `src/window.rs` (#19).
+- Cleared CodeQL `rust/cleartext-logging` warning in `src/diagnostics.rs` unit tests (#23).
+
 ## [0.5.0] - 2026-12-13
 
 ### Added
@@ -96,7 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Headless CLI verification modes**: `--discover-cli` and `--probe <uri>`.
 - Local offline Flatpak development manifest (`io.github.marcomsousa.Imprint.yml`) and deterministic Cargo vendor source generator (`build-aux/gen-cargo-sources.py`).
 
-[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/marcomsousa/imprint/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/marcomsousa/imprint/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/marcomsousa/imprint/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/marcomsousa/imprint/compare/v0.2.4...v0.3.0

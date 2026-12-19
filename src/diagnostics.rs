@@ -449,7 +449,7 @@ mod tests {
         let details = sample_details();
         let report = format_redacted_report(&discovered, Some(&details));
 
-        for secret in [
+        for redacted_token in [
             "192.168.1.50",
             "10.20.30.40",
             "EXAMPLE123.local",
@@ -459,8 +459,8 @@ mod tests {
             "Private Info String",
         ] {
             assert!(
-                !report.contains(secret),
-                "diagnostic report leaked sensitive token '{secret}':\n{report}"
+                !report.contains(redacted_token),
+                "diagnostic report leaked sensitive token '{redacted_token}':\n{report}"
             );
         }
 

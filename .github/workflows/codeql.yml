@@ -49,3 +49,72 @@ jobs:
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           category: "/language:${{ matrix.language }}"
+
+  analyze-c:
+    name: Analyze (c-cpp)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install C shim build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl tar gzip \
+            libavahi-client-dev libgnutls28-dev libdbus-1-dev zlib1g-dev \
+            libpoppler-glib-dev
+
+      - name: Cache libcups 3.0.5
+        id: cache-libcups
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.local/libcups-3.0.5
+          key: libcups-3.0.5-ubuntu-v1
+
+      - name: Build and install libcups 3.0.5
+        if: steps.cache-libcups.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 5 -o /tmp/libcups-3.0.5.tar.gz \
+            https://github.com/OpenPrinting/libcups/releases/download/v3.0.5/libcups-3.0.5-source.tar.gz
+          echo "ac7518fcdf363f55b2b5962fc9acea9c978ee535b80952b5886804d6a23f9159  /tmp/libcups-3.0.5.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/libcups-3.0.5.tar.gz -C /tmp
+          cd /tmp/libcups-3.0.5
+          ./configure \
+            --prefix="$HOME/.local/libcups-3.0.5" \
+            --with-dnssd=avahi \
+            --with-tls=gnutls \
+            --with-pdfrip=none
+          make -j"$(nproc)"
+          make install
+          rm -rf /tmp/libcups-3.0.5 /tmp/libcups-3.0.5.tar.gz
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          languages: c-cpp
+          build-mode: manual
+
+      - name: Compile C shims
+        run: |
+          set -euo pipefail
+          export PKG_CONFIG_PATH="$HOME/.local/libcups-3.0.5/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          CFLAGS="$(pkg-config --cflags cups3 poppler-glib)"
+          mkdir -p /tmp/codeql-c-build
+          # shellcheck disable=SC2086
+          gcc -Wall -Wextra -I csrc $CFLAGS -c csrc/cups3_shim.c -o /tmp/codeql-c-build/cups3_shim.o
+          # shellcheck disable=SC2086
+          gcc -Wall -Wextra -I csrc $CFLAGS -c csrc/pdf_shim.c -o /tmp/codeql-c-build/pdf_shim.o
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          category: "/language:c-cpp"

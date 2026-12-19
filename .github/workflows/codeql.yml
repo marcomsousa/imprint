@@ -94,7 +94,8 @@ jobs:
             --with-tls=gnutls \
             --with-pdfrip=none
           make -j"$(nproc)"
-          make install
+          sudo make install
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.local/libcups-3.0.5"
           rm -rf /tmp/libcups-3.0.5 /tmp/libcups-3.0.5.tar.gz
 
       - name: Initialize CodeQL

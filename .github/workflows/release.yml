@@ -60,7 +60,13 @@ jobs:
           assert m, f"Missing ## [{ver}] section in CHANGELOG.md"
           notes = re.sub(r"\n\[[^\]]+\]: https://.*$", "", m.group(1), flags=re.MULTILINE).strip()
           install_note = (
-              "\n\n### Install & Automatic Updates (Flatpak)\n\n"
+              "\n\n### Install from Flathub (Recommended)\n\n"
+              "```bash\n"
+              "flatpak install flathub io.github.marcomsousa.Imprint\n"
+              "flatpak run io.github.marcomsousa.Imprint\n"
+              "```\n\n"
+              "Store page: https://flathub.org/apps/io.github.marcomsousa.Imprint\n\n"
+              "### Direct Signed Mirror (GitHub Releases / Pages)\n\n"
               "```bash\n"
               "flatpak install --user https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref\n"
               "flatpak run io.github.marcomsousa.Imprint\n"
@@ -160,8 +166,12 @@ jobs:
           <body>
             <h1>Imprint Flatpak Repository</h1>
             <p>Latest release: <strong>${TAG}</strong> &mdash; Direct driverless IPP/IPPS printing powered by <code>libcups 3.0</code>.</p>
-            <p><a class="btn" href="https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref">Install Imprint (.flatpakref)</a></p>
-            <h2>Command-Line Installation</h2>
+            <h2>Recommended: Install from Flathub</h2>
+            <p><a class="btn" href="https://flathub.org/apps/io.github.marcomsousa.Imprint">Get Imprint on Flathub</a></p>
+            <pre>flatpak install flathub io.github.marcomsousa.Imprint
+          flatpak run io.github.marcomsousa.Imprint</pre>
+            <h2>Direct Signed Mirror (GitHub Releases / Pages)</h2>
+            <p><a href="https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref">Download imprint.flatpakref</a></p>
             <pre>flatpak install --user https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref
           flatpak run io.github.marcomsousa.Imprint</pre>
             <p>Updates are delivered automatically via <code>flatpak update</code>, GNOME Software, and KDE Discover.</p>

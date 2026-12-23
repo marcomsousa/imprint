@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-23
+
+### Changed
+- **Flathub publication & documentation:** Promoted official Flathub installation (`io.github.marcomsousa.Imprint`), official button, and Flathub Downloads badge in `README.md`, release notes, and the GitHub Pages index while retaining the GPG-signed GitHub Pages OSTree repository as a fallback mirror (#27).
+- **AppStream metadata:** Pinned `<screenshot>` image URLs in `data/io.github.marcomsousa.Imprint.metainfo.xml` to immutable commit references and updated CI validation accordingly (#27).
+- **CI maintenance:** Bumped `github/codeql-action/upload-sarif` from `4.39.3` to `4.39.7` in `.github/workflows/scorecard.yml` (#26).
+
 ## [0.5.1] - 2026-12-19
 
 ### Added
@@ -110,7 +117,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Headless CLI verification modes**: `--discover-cli` and `--probe <uri>`.
 - Local offline Flatpak development manifest (`io.github.marcomsousa.Imprint.yml`) and deterministic Cargo vendor source generator (`build-aux/gen-cargo-sources.py`).
 
-[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/marcomsousa/imprint/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/marcomsousa/imprint/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/marcomsousa/imprint/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/marcomsousa/imprint/compare/v0.3.0...v0.4.0

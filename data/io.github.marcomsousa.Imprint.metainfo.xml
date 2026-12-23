@@ -78,6 +78,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.5.2" date="2026-12-23">
+      <description>
+        <p>Published Imprint on Flathub, promoted Flathub installation in the documentation and release notes while keeping the signed GitHub Pages mirror as a fallback, and pinned AppStream screenshot URLs to immutable commit references.</p>
+      </description>
+    </release>
     <release version="0.5.1" date="2026-12-19">
       <description>
         <p>Bounded libcups HTTP I/O timeouts and deduplicated concurrent printer probes, refreshed README for driverless printing on immutable Linux desktops, added OpenSSF Scorecard, FOSSA, CodeQL SAST (Rust, C/C++, Actions), SECURITY.md, standalone cargo-fuzz targets, and signed SLSA-attested immutable release publishing.</p>

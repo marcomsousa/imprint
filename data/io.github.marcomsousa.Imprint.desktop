@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Imprint
-Comment=Discover and print directly to IPP network printers
+Comment=Driverless network printing
 Exec=imprint %f
 Icon=io.github.marcomsousa.Imprint
 Terminal=false

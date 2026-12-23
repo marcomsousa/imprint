@@ -52,11 +52,11 @@
   <screenshots>
     <screenshot type="default">
       <caption>Main window showing live printer status, ink levels, and IPP capabilities</caption>
-      <image>https://raw.githubusercontent.com/marcomsousa/imprint/main/data/screenshots/main-window.png</image>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/8967aac25a1226454c86261af29f2fb9ddf4feb5/data/screenshots/main-window.png</image>
     </screenshot>
     <screenshot>
       <caption>Interactive PDF Print Preview with dynamic IPP printer options</caption>
-      <image>https://raw.githubusercontent.com/marcomsousa/imprint/main/data/screenshots/print-preview.png</image>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/8967aac25a1226454c86261af29f2fb9ddf4feb5/data/screenshots/print-preview.png</image>
     </screenshot>
   </screenshots>
 

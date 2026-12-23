@@ -1,6 +1,7 @@
 # <img src="data/icons/hicolor/scalable/apps/io.github.marcomsousa.Imprint.svg" width="44" height="44" align="absmiddle" alt="Imprint icon" /> Imprint
 
 [![Latest Release](https://img.shields.io/github/v/release/marcomsousa/imprint)](https://github.com/marcomsousa/imprint/releases/latest)
+[![Flathub Downloads](https://img.shields.io/flathub/downloads/io.github.marcomsousa.Imprint)](https://flathub.org/apps/io.github.marcomsousa.Imprint)
 [![GitHub Downloads](https://img.shields.io/github/downloads/marcomsousa/imprint/total)](https://github.com/marcomsousa/imprint/releases)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/marcomsousa/imprint/badge)](https://scorecard.dev/viewer/?uri=github.com/marcomsousa/imprint)
@@ -26,7 +27,20 @@ Because Imprint bundles everything it needs in user space and communicates direc
 
 ## Install
 
-Installs per-user with **no `sudo` or system configuration**, and updates automatically via GNOME Software, KDE Discover, or `flatpak update` from the GPG-signed OSTree repository:
+Installs per-user with **no `sudo` or system configuration**, and updates automatically via Flathub, GNOME Software, KDE Discover, or `flatpak update`:
+
+<a href="https://flathub.org/apps/io.github.marcomsousa.Imprint">
+  <img width="240" alt="Get it on Flathub" src="https://flathub.org/api/badge?svg&locale=en"/>
+</a>
+
+```bash
+flatpak install flathub io.github.marcomsousa.Imprint
+flatpak run io.github.marcomsousa.Imprint
+```
+
+### Direct Signed Mirror (GitHub Releases / Pages)
+
+If you prefer installing directly from the GPG-signed OSTree repository hosted on GitHub Pages (outside Flathub):
 
 - **Graphical:** Download [`imprint.flatpakref`](https://github.com/marcomsousa/imprint/releases/latest/download/imprint.flatpakref) and open it with GNOME Software or KDE Discover.
 - **Terminal:**

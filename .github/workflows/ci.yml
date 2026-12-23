@@ -218,16 +218,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends appstream desktop-file-utils
           python3 - <<'PY'
+          import re
           import xml.etree.ElementTree as ET
           from pathlib import Path
 
-          prefix = "https://raw.githubusercontent.com/marcomsousa/imprint/main/"
+          pattern = re.compile(r"^https://raw\.githubusercontent\.com/marcomsousa/imprint/[^/]+/(.+)$")
           meta = ET.parse("data/io.github.marcomsousa.Imprint.metainfo.xml").getroot()
           imgs = [el.text.strip() for el in meta.findall(".//screenshots/screenshot/image") if el.text]
           assert imgs, "Expected at least one screenshot image in MetaInfo"
           for url in imgs:
-              if url.startswith(prefix):
-                  rel = url[len(prefix):]
+              m = pattern.match(url)
+              if m:
+                  rel = m.group(1)
                   assert Path(rel).is_file(), f"Referenced screenshot file missing in repo: {rel}"
           print(f"Verified {len(imgs)} screenshot reference(s) on disk")
           PY

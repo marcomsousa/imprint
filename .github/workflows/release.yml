@@ -94,6 +94,7 @@ jobs:
 
       - name: Lint Flatpak manifest and AppStream MetaInfo
         run: |
+          mkdir -p .flatpak-builder
           flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder manifest io.github.marcomsousa.Imprint.yml
           flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder appstream data/io.github.marcomsousa.Imprint.metainfo.xml
 
@@ -269,11 +270,11 @@ jobs:
             exit 1
           fi
 
-          TEST_OUT="$(IMPRINT_DRY_RUN=1 flatpak run --user io.github.marcomsousa.Imprint --test-print "$URI" --dry-run)"
+          TEST_OUT="$(flatpak run --user --env=IMPRINT_DRY_RUN=1 io.github.marcomsousa.Imprint --test-print "$URI" --dry-run)"
           echo "$TEST_OUT"
           grep -q "Dry-run OK" <<<"$TEST_OUT"
 
-          PDF_OUT="$(IMPRINT_DRY_RUN=1 flatpak run --user --filesystem="$PWD/tests/fixtures:ro" \
+          PDF_OUT="$(flatpak run --user --env=IMPRINT_DRY_RUN=1 --filesystem="$PWD/tests/fixtures:ro" \
             io.github.marcomsousa.Imprint --print-pdf "$URI" "$PWD/tests/fixtures/sample-3p.pdf" --dry-run)"
           echo "$PDF_OUT"
           grep -q "Dry-run OK" <<<"$PDF_OUT"

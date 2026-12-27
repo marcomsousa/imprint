@@ -60,6 +60,8 @@ If you prefer installing directly from the GPG-signed OSTree repository hosted o
 - **Privacy-first sandbox & safe diagnostics:** Imprint never requests full home-directory access (`xdg-desktop-portal` opens only the PDFs you choose), and one-click **Export Diagnostics…** redacts local IPs, hostnames, and UUIDs before sharing bug reports.
 - **Multilingual & keyboard-friendly:** Translated into English, Spanish, Portuguese, French, German, and Italian, with full keyboard shortcuts (`Ctrl+?`).
 
+![Imprint ink levels and driverless IPP capabilities in dark style](data/screenshots/ipp-capabilities.png)
+
 ## CLI Usage
 
 Imprint also supports headless terminal commands for discovery, inspection, redacted bug-report diagnostics, and dry-run or direct printing inside the Flatpak sandbox:

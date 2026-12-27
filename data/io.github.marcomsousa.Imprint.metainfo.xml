@@ -105,7 +105,7 @@
       <caption xml:lang="fr">Fenêtre principale affichant l’état de l’imprimante, les niveaux d’encre et les capacités IPP</caption>
       <caption xml:lang="de">Hauptfenster mit Live-Druckerstatus, Tintenständen und IPP-Funktionen</caption>
       <caption xml:lang="it">Finestra principale con stato della stampante, livelli di inchiostro e funzionalità IPP</caption>
-      <image>https://raw.githubusercontent.com/marcomsousa/imprint/8967aac25a1226454c86261af29f2fb9ddf4feb5/data/screenshots/main-window.png</image>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/5a61113c0d07e18306738db0240ef340af08e948/data/screenshots/main-window.png</image>
     </screenshot>
     <screenshot>
       <caption>Interactive PDF Print Preview with dynamic IPP printer options</caption>
@@ -114,7 +114,16 @@
       <caption xml:lang="fr">Aperçu avant impression PDF interactif avec options d’imprimante IPP dynamiques</caption>
       <caption xml:lang="de">Interaktive PDF-Druckvorschau mit dynamischen IPP-Druckeroptionen</caption>
       <caption xml:lang="it">Anteprima di stampa PDF interattiva con opzioni dinamiche della stampante IPP</caption>
-      <image>https://raw.githubusercontent.com/marcomsousa/imprint/8967aac25a1226454c86261af29f2fb9ddf4feb5/data/screenshots/print-preview.png</image>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/5a61113c0d07e18306738db0240ef340af08e948/data/screenshots/print-preview.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Ink levels and driverless IPP capabilities in dark style</caption>
+      <caption xml:lang="es">Niveles de tinta y capacidades IPP sin controladores en modo oscuro</caption>
+      <caption xml:lang="pt">Níveis de tinta e capacidades IPP sem drivers em modo escuro</caption>
+      <caption xml:lang="fr">Niveaux d’encre et capacités IPP sans pilote en mode sombre</caption>
+      <caption xml:lang="de">Tintenstände und treiberlose IPP-Funktionen im dunklen Stil</caption>
+      <caption xml:lang="it">Livelli di inchiostro e funzionalità IPP senza driver in stile scuro</caption>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/5a61113c0d07e18306738db0240ef340af08e948/data/screenshots/ipp-capabilities.png</image>
     </screenshot>
   </screenshots>
 

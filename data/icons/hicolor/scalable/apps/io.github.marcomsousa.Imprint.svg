@@ -4,29 +4,45 @@
       <stop offset="0%" stop-color="#3584e4"/>
       <stop offset="100%" stop-color="#1c71d8"/>
     </linearGradient>
-    <linearGradient id="paperGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#deddda"/>
+    <linearGradient id="sheetGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e8eef7"/>
+      <stop offset="28%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f6f5f4"/>
+    </linearGradient>
+    <linearGradient id="arcGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#62a0ea"/>
+      <stop offset="50%" stop-color="#99c1f1"/>
+      <stop offset="100%" stop-color="#62a0ea"/>
     </linearGradient>
   </defs>
-  <!-- Top paper input tray -->
-  <rect x="34" y="14" width="60" height="34" rx="4" fill="#c0bfbc"/>
-  <rect x="38" y="18" width="52" height="28" rx="2" fill="url(#paperGrad)"/>
+  <!-- Wireless mDNS / Wi-Fi signal arcs -->
+  <path d="M 38 30 A 38 38 0 0 1 90 30" fill="none" stroke="url(#arcGrad)" stroke-width="6.5" stroke-linecap="round"/>
+  <path d="M 22 20 A 60 60 0 0 1 106 20" fill="none" stroke="#62a0ea" stroke-width="5.5" stroke-linecap="round" opacity="0.9"/>
+  <circle cx="64" cy="36" r="4" fill="#1c71d8"/>
   <!-- Printer body -->
-  <rect x="14" y="42" width="100" height="48" rx="12" fill="url(#bodyGrad)"/>
-  <rect x="14" y="74" width="100" height="16" rx="6" fill="#1a5fb4"/>
-  <!-- Front slot -->
-  <rect x="28" y="66" width="72" height="12" rx="4" fill="#241f31"/>
-  <!-- Status LED -->
-  <circle cx="96" cy="54" r="4" fill="#8ff0a4"/>
+  <rect x="14" y="42" width="100" height="46" rx="12" fill="url(#bodyGrad)"/>
+  <rect x="14" y="72" width="100" height="16" rx="6" fill="#1a5fb4"/>
+  <!-- Top highlight bevel -->
+  <rect x="24" y="45" width="80" height="3" rx="1.5" fill="#99c1f1" opacity="0.5"/>
+  <!-- CMY ink indicator dots + status LED -->
+  <circle cx="28" cy="56" r="3.4" fill="#62a0ea"/>
+  <circle cx="39" cy="56" r="3.4" fill="#f66151"/>
+  <circle cx="50" cy="56" r="3.4" fill="#f6d32d"/>
+  <circle cx="96" cy="56" r="4.2" fill="#8ff0a4"/>
+  <!-- Front output slot -->
+  <rect x="26" y="66" width="76" height="11" rx="4.5" fill="#241f31"/>
+  <!-- Layered backing sheet -->
+  <path d="M 35 72 L 97 72 L 97 110 Q 97 116 91 116 L 41 116 Q 35 116 35 110 Z" fill="#deddda"/>
   <!-- Printed output sheet -->
-  <rect x="36" y="72" width="56" height="42" rx="4" fill="#ffffff" stroke="#c0bfbc" stroke-width="2"/>
-  <!-- Printed lines -->
-  <rect x="46" y="82" width="36" height="4" rx="2" fill="#3584e4"/>
-  <rect x="46" y="91" width="28" height="3.5" rx="1.75" fill="#9a9996"/>
-  <rect x="46" y="99" width="32" height="3.5" rx="1.75" fill="#9a9996"/>
-  <!-- Cyan/Magenta/Yellow ink dots -->
-  <circle cx="28" cy="54" r="3" fill="#62a0ea"/>
-  <circle cx="38" cy="54" r="3" fill="#f66151"/>
-  <circle cx="48" cy="54" r="3" fill="#f6d32d"/>
+  <path d="M 32 70 L 92 70 L 92 108 Q 92 114 86 114 L 38 114 Q 32 114 32 108 Z" fill="url(#sheetGrad)" stroke="#c0bfbc" stroke-width="2"/>
+  <!-- CMYK calibration strip -->
+  <rect x="33" y="71" width="14.5" height="6.5" fill="#00b4d8"/>
+  <rect x="47.5" y="71" width="14.5" height="6.5" fill="#e01b24"/>
+  <rect x="62" y="71" width="14.5" height="6.5" fill="#f6d32d"/>
+  <rect x="76.5" y="71" width="14.5" height="6.5" fill="#241f31"/>
+  <!-- Printed lines + registration mark -->
+  <rect x="41" y="85" width="38" height="4.5" rx="2.25" fill="#1c71d8"/>
+  <rect x="41" y="94" width="28" height="3.8" rx="1.9" fill="#9a9996"/>
+  <rect x="41" y="102" width="33" height="3.8" rx="1.9" fill="#c0bfbc"/>
+  <path d="M 79 101 L 85 101 M 82 98 L 82 104" stroke="#3584e4" stroke-width="2" stroke-linecap="round"/>
 </svg>

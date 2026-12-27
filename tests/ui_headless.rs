@@ -193,6 +193,70 @@ fn find_button_by_label(root: &gtk::Widget, label: &str) -> Option<gtk::Button> 
     None
 }
 
+fn find_widget<T: IsA<gtk::Widget>>(root: &gtk::Widget) -> Option<T> {
+    if let Ok(found) = root.clone().downcast::<T>() {
+        return Some(found);
+    }
+    let mut child = root.first_child();
+    while let Some(c) = child {
+        if let Some(found) = find_widget::<T>(&c) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
+fn find_button_by_icon(root: &gtk::Widget, icon_name: &str) -> Option<gtk::Button> {
+    if let Some(btn) = root.downcast_ref::<gtk::Button>()
+        && btn.icon_name().as_deref() == Some(icon_name)
+    {
+        return Some(btn.clone());
+    }
+    let mut child = root.first_child();
+    while let Some(c) = child {
+        if let Some(found) = find_button_by_icon(&c, icon_name) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
+fn has_visible_label_containing(root: &gtk::Widget, needle: &str) -> bool {
+    if let Some(label) = root.downcast_ref::<gtk::Label>()
+        && label.is_visible()
+        && label.text().contains(needle)
+    {
+        return true;
+    }
+    let mut child = root.first_child();
+    while let Some(c) = child {
+        if has_visible_label_containing(&c, needle) {
+            return true;
+        }
+        child = c.next_sibling();
+    }
+    false
+}
+
+fn fixture(name: &str) -> PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join(name)
+}
+
+struct DryRunRestoreGuard;
+
+impl Drop for DryRunRestoreGuard {
+    fn drop(&mut self) {
+        unsafe {
+            std::env::set_var("IMPRINT_DRY_RUN", "1");
+        }
+    }
+}
+
 fn make_printer(
     name: &str,
     uri: &str,
@@ -712,6 +776,176 @@ fn run_ui_scenarios(
             .unwrap_or(false);
         assert!(!spooled, "Dry-run must not spool any job to ippeveprinter");
         println!("[PASS] Scenario 8: Live ephemeral ippeveprinter reprobe");
+
+        // Scenario 8b: GUI Print Preview & encrypted PDF unlock against live ippeveprinter
+        win.open_pdf_file(fixture("encrypted.pdf"));
+        assert!(
+            pump_until(2000, || {
+                win.window
+                    .visible_dialog()
+                    .is_some_and(|d| d.title() == "Unlock PDF")
+            }),
+            "Expected 'Unlock PDF' dialog for encrypted.pdf"
+        );
+        let unlock_dlg = win.window.visible_dialog().expect("unlock dialog");
+        let pw_entry = find_widget::<adw::PasswordEntryRow>(unlock_dlg.upcast_ref::<gtk::Widget>())
+            .expect("find AdwPasswordEntryRow");
+        let unlock_btn = find_button_by_label(unlock_dlg.upcast_ref::<gtk::Widget>(), "Unlock")
+            .expect("find 'Unlock' button");
+
+        pw_entry.set_text("wrong-pw");
+        unlock_btn.emit_clicked();
+        pump_events(80);
+        assert!(
+            has_visible_label_containing(unlock_dlg.upcast_ref::<gtk::Widget>(), "Incorrect password"),
+            "Expected inline 'Incorrect password' error message"
+        );
+
+        pw_entry.set_text("imprint-secret");
+        unlock_btn.emit_clicked();
+        assert!(
+            pump_until(3000, || {
+                win.window
+                    .visible_dialog()
+                    .is_some_and(|d| d.title().contains("encrypted.pdf") && d.title() != "Unlock PDF")
+            }),
+            "Expected Print Preview dialog after unlocking encrypted.pdf"
+        );
+        let enc_preview_dlg = win.window.visible_dialog().expect("encrypted preview dialog");
+        assert!(
+            pump_until(5000, || {
+                find_widget::<gtk::Picture>(enc_preview_dlg.upcast_ref::<gtk::Widget>())
+                    .is_some_and(|pic| pic.paintable().is_some())
+            }),
+            "Expected rendered paintable inside encrypted PDF Print Preview"
+        );
+        enc_preview_dlg.close();
+        assert!(pump_until(1000, || win.window.visible_dialog().is_none()));
+
+        // Multi-page Print Preview navigation, zoom, dry-run print, and live print
+        win.open_pdf_file(fixture("sample-3p.pdf"));
+        assert!(
+            pump_until(3000, || {
+                win.window
+                    .visible_dialog()
+                    .is_some_and(|d| d.title().contains("sample-3p.pdf"))
+            }),
+            "Expected Print Preview dialog for sample-3p.pdf"
+        );
+        let preview_dlg = win.window.visible_dialog().expect("sample-3p preview dialog");
+        assert!(
+            pump_until(5000, || {
+                find_widget::<gtk::Picture>(preview_dlg.upcast_ref::<gtk::Widget>())
+                    .is_some_and(|pic| pic.paintable().is_some())
+            }),
+            "Expected rendered paintable inside sample-3p.pdf Print Preview"
+        );
+        assert!(has_visible_label_containing(
+            preview_dlg.upcast_ref::<gtk::Widget>(),
+            "Page 1 of 3"
+        ));
+
+        let next_btn = find_button_by_icon(preview_dlg.upcast_ref::<gtk::Widget>(), "go-next-symbolic")
+            .expect("find next page button");
+        next_btn.emit_clicked();
+        assert!(
+            pump_until(2000, || {
+                has_visible_label_containing(preview_dlg.upcast_ref::<gtk::Widget>(), "Page 2 of 3")
+            }),
+            "Expected navigation to 'Page 2 of 3'"
+        );
+
+        let zoom_in_btn =
+            find_button_by_icon(preview_dlg.upcast_ref::<gtk::Widget>(), "zoom-in-symbolic")
+                .expect("find zoom-in button");
+        zoom_in_btn.emit_clicked();
+        pump_events(60);
+        let zoom_125_btn = find_button_by_label(preview_dlg.upcast_ref::<gtk::Widget>(), "125%")
+            .expect("find '125%' zoom reset button");
+        zoom_125_btn.emit_clicked();
+        pump_events(60);
+        assert!(
+            find_button_by_label(preview_dlg.upcast_ref::<gtk::Widget>(), "Fit").is_some(),
+            "Expected zoom reset button to return to 'Fit'"
+        );
+
+        let dry_print_btn =
+            find_button_by_label(preview_dlg.upcast_ref::<gtk::Widget>(), "Print (3 pages)")
+                .expect("find 'Print (3 pages)' button for dry-run");
+        dry_print_btn.emit_clicked();
+        assert!(
+            pump_until(15_000, || win.window.visible_dialog().is_none()),
+            "Dry-run Print Preview should close cleanly"
+        );
+        pump_events(120);
+        assert!(
+            win.window.visible_dialog().is_none(),
+            "Unexpected error dialog after dry-run PDF print"
+        );
+        let spooled_after_dry = fs::read_dir(&spool)
+            .map(|d| d.filter_map(Result::ok).any(|e| e.path().is_file()))
+            .unwrap_or(false);
+        assert!(
+            !spooled_after_dry,
+            "Dry-run PDF print must not spool any job to ippeveprinter"
+        );
+
+        {
+            let _restore = DryRunRestoreGuard;
+            unsafe {
+                std::env::remove_var("IMPRINT_DRY_RUN");
+            }
+            win.open_pdf_file(fixture("sample-3p.pdf"));
+            assert!(
+                pump_until(3000, || {
+                    win.window
+                        .visible_dialog()
+                        .is_some_and(|d| d.title().contains("sample-3p.pdf"))
+                }),
+                "Expected Print Preview dialog for live print"
+            );
+            let live_preview_dlg = win.window.visible_dialog().expect("live preview dialog");
+            assert!(
+                pump_until(5000, || {
+                    find_widget::<gtk::Picture>(live_preview_dlg.upcast_ref::<gtk::Widget>())
+                        .is_some_and(|pic| pic.paintable().is_some())
+                }),
+                "Expected rendered paintable inside live Print Preview"
+            );
+            let live_print_btn = find_button_by_label(
+                live_preview_dlg.upcast_ref::<gtk::Widget>(),
+                "Print (3 pages)",
+            )
+            .expect("find 'Print (3 pages)' button for live print");
+            live_print_btn.emit_clicked();
+            assert!(
+                pump_until(20_000, || win.window.visible_dialog().is_none()),
+                "Live Print Preview should close cleanly after submitting job"
+            );
+            pump_events(120);
+            assert!(
+                win.window.visible_dialog().is_none(),
+                "Unexpected error dialog after live PDF print"
+            );
+            let spooled_files: Vec<PathBuf> = fs::read_dir(&spool)
+                .map(|d| {
+                    d.filter_map(Result::ok)
+                        .map(|e| e.path())
+                        .filter(|p| p.is_file())
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert!(
+                !spooled_files.is_empty(),
+                "Expected at least 1 spooled job file after live PDF print"
+            );
+            let data = fs::read(&spooled_files[0]).expect("read spooled PWG raster");
+            assert!(
+                data.starts_with(b"RaS2"),
+                "Expected RaS2 PWG raster spool file from GUI Print Preview"
+            );
+        }
+        println!("[PASS] Scenario 8b: GUI Print Preview, encrypted unlock, and live print");
     } else {
         println!("[SKIP] Scenario 8: ippeveprinter not in PATH");
     }

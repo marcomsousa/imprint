@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+### Added
+- **Streaming raster printing & mid-job cancellation:** Stream multi-page PWG Raster (`image/pwg-raster`) and Apple Raster (`image/urf`) jobs incrementally over HTTP chunked transfer (`CUPS_LENGTH_VARIABLE` + `cupsRasterOpenIO` via `ImprintLiveRasterJob` / `cups::LiveRasterJob`), reducing memory usage to O(1 page) and enabling clean cancellation from Print Preview via Cancel, Escape, or closing the dialog (#33).
+- **Italian translation & localized store metadata:** Added complete Italian (`it`) UI translation (#30) and localized `Comment`/`Keywords` in `.desktop` plus `summary`, `description`, and screenshot captions in AppStream MetaInfo across Spanish (`es`), Portuguese (`pt`), French (`fr`), German (`de`), and Italian (`it`) (#33).
+- **CLI completeness:** Added `-h`/`--help`, `-V`/`--version`, `--identify <ip-or-uri> [--action <action>] [--message <text>] [--dry-run]`, and `--json` output for `--discover-cli` and `--probe <target>` (#33).
+- **Expanded testing & Flatpak CI:** Added Flatpak Build, Lint & Sandbox Smoke Test CI job, upgraded release smoke checks, expanded `tests/mock_ipp.rs` to 25 end-to-end `ippeveprinter` tests (streaming odd-page duplex blank-back padding, mid-job cancel, direct-PDF attributes, CLI JSON/flags), and added Print Preview + encrypted unlock scenario to `tests/ui_headless.rs` (#32, #33).
+
+### Changed
+- **Refreshed app icons:** Replaced the generic top-tray scalable icon with a merged design combining the rounded Adwaita-blue printer body, CMY ink dots, and status LED with wireless mDNS/Wi-Fi signal arcs and a CMYK calibration strip, paired with a matching pure-filled `16×16` symbolic icon (#39).
+- **Responsive Print Preview & event-driven UI:** Replaced `gtk::Paned` with `adw::OverlaySplitView` + `adw::Breakpoint` (`MaxWidth 720 Sp`) and header options toggle button, added HiDPI/debounced zoomed preview (`1280..=2560`), reused the unlocked `Arc<Mutex<PdfDocument>>` (dropping `pdf_password` immediately after unlock), displayed physical sheet counts in duplex summaries, and replaced all `mpsc` + `timeout_add_local` polling loops with zero-dependency `src/bg.rs` (`glib::MainContext::default().invoke(...)`) (#33).
+- **Printing engine & C shim cleanup:** Added zero-round-trip local raster config builder (`imprint_build_raster_config` / `cups::build_raster_config_from_details`) to avoid redundant `Get-Printer-Attributes` calls before printing and consolidated `connect_uri_mdns_aware` + fallback retry logic into `connect_uri_with_fallback(...)` (#33).
+- **Metadata & docs:** Rewrote AppStream `<description>` in plain user-facing language, shortened app `<summary>` under 35 characters (#29), and updated `AGENTS.md` to reflect current architecture and invariants (#38).
+
+### Fixed
+- **URI port/resource parsing:** Parsed `port` and `resource` from `details.active_uri` via `cups::parse_ipp_uri_parts` instead of hardcoding `631` / `"/ipp/print"` on manual printers and CLI `--diagnostics` (#33).
+- **Duplex sheet math & odd-page copy padding:** Fixed physical sheet calculation (`pages_per_copy.div_ceil(2) * copies`) and inserted a blank white back page between emulated copies on odd-page duplex jobs so each copy starts on a fresh front sheet (#33).
+- **Direct PDF IPP attributes:** Forwarded `orientation-requested`, `print-scaling`, and `page-ranges` (`ippAddRanges`) when submitting direct `application/pdf` jobs (#33).
+- **Discovery cache & multi-queue deduplication:** Preserved cached `PrinterDetails` across discovery refreshes and deduplicated manual vs. discovered printers by `uri`, `uuid`, or `(host, port, resource)` rather than bare `host` (`merge_discovered_printers`) (#33).
+
 ## [0.5.2] - 2026-12-23
 
 ### Changed
@@ -117,7 +137,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Headless CLI verification modes**: `--discover-cli` and `--probe <uri>`.
 - Local offline Flatpak development manifest (`io.github.marcomsousa.Imprint.yml`) and deterministic Cargo vendor source generator (`build-aux/gen-cargo-sources.py`).
 
-[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/marcomsousa/imprint/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/marcomsousa/imprint/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/marcomsousa/imprint/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/marcomsousa/imprint/compare/v0.4.0...v0.5.0

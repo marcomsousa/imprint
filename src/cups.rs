@@ -85,9 +85,15 @@ struct ImprintPrintOptions {
     print_quality: c_int,
     resolution_dpi: c_int,
     copies: c_int,
+    orientation_requested: c_int,
+    print_scaling: *const c_char,
+    page_range_lowers: *const c_int,
+    page_range_uppers: *const c_int,
+    num_page_ranges: c_int,
 }
 
 enum ImprintRasterStream {}
+enum ImprintLiveRasterJob {}
 
 #[repr(C)]
 struct ImprintRasterConfig {
@@ -162,6 +168,21 @@ unsafe extern "C" {
         err_buf: *mut c_char,
         err_buf_len: usize,
     ) -> c_int;
+    fn imprint_build_raster_config(
+        active_uri: *const c_char,
+        document_format: *const c_char,
+        raster_type: *const c_char,
+        media_name: *const c_char,
+        dpi: c_int,
+        is_color: c_int,
+        media_type: *const c_char,
+        sides: *const c_char,
+        quality: c_int,
+        supports_create_job: c_int,
+        out: *mut ImprintRasterConfig,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
     fn imprint_free_raster_config(cfg: *mut ImprintRasterConfig);
     fn imprint_encode_raster_page(
         cfg: *const ImprintRasterConfig,
@@ -200,6 +221,34 @@ unsafe extern "C" {
         err_buf_len: usize,
     ) -> c_int;
     fn imprint_raster_stream_free(stream: *mut ImprintRasterStream);
+    fn imprint_live_raster_job_new(
+        uri: *const c_char,
+        fallback_uri: *const c_char,
+        timeout_ms: c_int,
+        job_name: *const c_char,
+        cfg: *const ImprintRasterConfig,
+        opts: *const ImprintPrintOptions,
+        total_pages: c_uint,
+        out: *mut *mut ImprintLiveRasterJob,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
+    fn imprint_live_raster_job_write_page(
+        job: *mut ImprintLiveRasterJob,
+        cairo_xrgb_data: *const u8,
+        stride: c_int,
+        width: c_uint,
+        height: c_uint,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
+    fn imprint_live_raster_job_finish(
+        job: *mut ImprintLiveRasterJob,
+        out: *mut ImprintPrintResult,
+        err_buf: *mut c_char,
+        err_buf_len: usize,
+    ) -> c_int;
+    fn imprint_live_raster_job_cancel(job: *mut ImprintLiveRasterJob);
     fn imprint_submit_document(
         uri: *const c_char,
         fallback_uri: *const c_char,
@@ -456,6 +505,9 @@ pub struct PrintJobOptions {
     pub orientation: PageOrientation,
     pub scaling: PageScaling,
     pub page_range: String,
+    pub orientation_requested: Option<i32>,
+    pub print_scaling: Option<String>,
+    pub page_ranges: Vec<(i32, i32)>,
 }
 
 impl Default for PrintJobOptions {
@@ -471,6 +523,9 @@ impl Default for PrintJobOptions {
             orientation: PageOrientation::Auto,
             scaling: PageScaling::FitToPage,
             page_range: String::new(),
+            orientation_requested: None,
+            print_scaling: None,
+            page_ranges: Vec::new(),
         }
     }
 }
@@ -564,6 +619,25 @@ impl PrintJobOptions {
             orientation: PageOrientation::Auto,
             scaling: PageScaling::FitToPage,
             page_range: String::new(),
+            orientation_requested: None,
+            print_scaling: None,
+            page_ranges: Vec::new(),
+        }
+    }
+
+    pub fn is_duplex(&self) -> bool {
+        self.sides.as_deref().is_some_and(|s| {
+            s.eq_ignore_ascii_case("two-sided-long-edge")
+                || s.eq_ignore_ascii_case("two-sided-short-edge")
+        })
+    }
+
+    pub fn sheet_count(&self, pages_per_copy: usize) -> usize {
+        let copies = self.copies.max(1) as usize;
+        if self.is_duplex() {
+            pages_per_copy.div_ceil(2).saturating_mul(copies)
+        } else {
+            pages_per_copy.saturating_mul(copies)
         }
     }
 
@@ -909,6 +983,9 @@ struct OwnedCPrintOptions {
     _media_type: Option<CString>,
     _color_mode: Option<CString>,
     _sides: Option<CString>,
+    _print_scaling: Option<CString>,
+    _page_range_lowers: Vec<c_int>,
+    _page_range_uppers: Vec<c_int>,
     raw: ImprintPrintOptions,
 }
 
@@ -927,6 +1004,12 @@ impl OwnedCPrintOptions {
         let media_type = opt_cstr(opts.media_type.as_deref(), "Media type")?;
         let color_mode = opt_cstr(opts.color_mode.as_deref(), "Color mode")?;
         let sides = opt_cstr(opts.sides.as_deref(), "Sides")?;
+        let print_scaling = opt_cstr(opts.print_scaling.as_deref(), "Print scaling")?;
+        let page_range_lowers: Vec<c_int> =
+            opts.page_ranges.iter().map(|&(lo, _)| lo as c_int).collect();
+        let page_range_uppers: Vec<c_int> =
+            opts.page_ranges.iter().map(|&(_, hi)| hi as c_int).collect();
+        let num_page_ranges = c_int::try_from(opts.page_ranges.len()).unwrap_or(0);
 
         let raw = ImprintPrintOptions {
             media_name: media_name.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
@@ -936,6 +1019,19 @@ impl OwnedCPrintOptions {
             print_quality: opts.quality_ipp_code() as c_int,
             resolution_dpi: opts.resolution_dpi.unwrap_or(0) as c_int,
             copies: opts.copies.max(1) as c_int,
+            orientation_requested: opts.orientation_requested.unwrap_or(0) as c_int,
+            print_scaling: print_scaling.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            page_range_lowers: if num_page_ranges > 0 {
+                page_range_lowers.as_ptr()
+            } else {
+                std::ptr::null()
+            },
+            page_range_uppers: if num_page_ranges > 0 {
+                page_range_uppers.as_ptr()
+            } else {
+                std::ptr::null()
+            },
+            num_page_ranges,
         };
 
         Ok(Self {
@@ -943,6 +1039,9 @@ impl OwnedCPrintOptions {
             _media_type: media_type,
             _color_mode: color_mode,
             _sides: sides,
+            _print_scaling: print_scaling,
+            _page_range_lowers: page_range_lowers,
+            _page_range_uppers: page_range_uppers,
             raw,
         })
     }
@@ -1030,6 +1129,217 @@ pub fn query_raster_config_with_options(
         supports_create_job: raw.supports_create_job != 0,
     };
 
+    unsafe { imprint_free_raster_config(&mut raw) };
+    Ok(cfg)
+}
+
+fn raster_type_is_color(raster_type: &str) -> bool {
+    !matches!(
+        raster_type,
+        "sgray_8" | "sgray_1" | "sgray_16" | "black_8" | "black_1" | "black_16"
+    )
+}
+
+/// Builds a `RasterConfig` locally from already-probed `PrinterDetails` with zero
+/// network round-trips. Matches the format, media, resolution, and color-space
+/// negotiation rules in `imprint_query_raster_config_with_options`.
+pub fn build_raster_config_from_details(
+    details: &PrinterDetails,
+    opts: Option<&PrintJobOptions>,
+) -> Result<RasterConfig, CupsError> {
+    let formats = split_csv_unique(details.document_formats.as_deref());
+    let doc_format = if formats
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case("image/pwg-raster"))
+    {
+        "image/pwg-raster"
+    } else if formats.iter().any(|f| f.eq_ignore_ascii_case("image/urf")) {
+        "image/urf"
+    } else {
+        return Err(CupsError {
+            message: "Printer does not advertise image/pwg-raster or image/urf".to_string(),
+        });
+    };
+
+    let media_choices = details.supported_media();
+    let preferred_media = opts
+        .and_then(|o| o.media.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let media_name = preferred_media
+        .filter(|m| resolve_media_dimensions(m).is_some())
+        .or_else(|| {
+            details.media_default.as_deref().filter(|def| {
+                media_choices
+                    .iter()
+                    .any(|m| m.is_ready && m.keyword.eq_ignore_ascii_case(def))
+            })
+        })
+        .or_else(|| {
+            media_choices
+                .iter()
+                .find(|m| m.is_ready && m.keyword.eq_ignore_ascii_case("iso_a4_210x297mm"))
+                .or_else(|| {
+                    media_choices
+                        .iter()
+                        .find(|m| m.is_ready && m.keyword.eq_ignore_ascii_case("na_letter_8.5x11in"))
+                })
+                .or_else(|| media_choices.iter().find(|m| m.is_ready))
+                .map(|m| m.keyword.as_str())
+        })
+        .or(details.media_default.as_deref())
+        .unwrap_or("iso_a4_210x297mm");
+
+    let dpis = details.supported_dpis();
+    let desired_dpi = opts.and_then(|o| o.resolution_dpi).unwrap_or(0);
+    let dpi = if desired_dpi > 0 {
+        if dpis.contains(&desired_dpi) {
+            desired_dpi
+        } else {
+            dpis.iter()
+                .copied()
+                .min_by_key(|&d| (d - desired_dpi).abs())
+                .unwrap_or(desired_dpi)
+        }
+    } else if dpis.contains(&300) {
+        300
+    } else {
+        dpis.iter()
+            .copied()
+            .find(|&d| d >= 300)
+            .or_else(|| dpis.iter().copied().max())
+            .unwrap_or(300)
+    };
+
+    let wants_mono = opts.is_some_and(PrintJobOptions::is_monochrome);
+    let raster_type = if doc_format == "image/pwg-raster" {
+        let types = split_csv_unique(details.pwg_raster_types.as_deref());
+        let has_type = |t: &str| types.iter().any(|x| x.eq_ignore_ascii_case(t));
+        if wants_mono {
+            if has_type("sgray_8") {
+                "sgray_8"
+            } else if has_type("black_8") {
+                "black_8"
+            } else {
+                "sgray_8"
+            }
+        } else if !types.is_empty() {
+            if has_type("srgb_8") {
+                "srgb_8"
+            } else if has_type("rgb_8") {
+                "rgb_8"
+            } else if has_type("cmyk_8") {
+                "cmyk_8"
+            } else if has_type("sgray_8") {
+                "sgray_8"
+            } else if has_type("black_8") {
+                "black_8"
+            } else {
+                "srgb_8"
+            }
+        } else {
+            let cmodes = split_csv_unique(details.color_modes.as_deref());
+            if cmodes.iter().any(|m| m.eq_ignore_ascii_case("color")) {
+                "srgb_8"
+            } else {
+                "sgray_8"
+            }
+        }
+    } else {
+        let urf = split_csv_unique(details.urf_supported.as_deref());
+        let has_urf = |t: &str| urf.iter().any(|x| x.eq_ignore_ascii_case(t));
+        if wants_mono {
+            "sgray_8"
+        } else if has_urf("SRGB24") {
+            "srgb_8"
+        } else if has_urf("ADOBERGB24") {
+            "adobe-rgb_8"
+        } else if has_urf("W8") {
+            "sgray_8"
+        } else {
+            let cmodes = split_csv_unique(details.color_modes.as_deref());
+            if !cmodes.is_empty() && !cmodes.iter().any(|m| m.eq_ignore_ascii_case("color")) {
+                "sgray_8"
+            } else {
+                "srgb_8"
+            }
+        }
+    };
+
+    let is_color = !wants_mono && raster_type_is_color(raster_type);
+    let media_type = opts
+        .and_then(|o| o.media_type.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let sides = opts
+        .and_then(|o| o.sides.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("one-sided");
+    let quality = opts.map_or(4, PrintJobOptions::quality_ipp_code);
+
+    let c_uri = CString::new(details.active_uri.as_str()).map_err(|_| CupsError {
+        message: "Active URI contains invalid NUL byte".to_string(),
+    })?;
+    let c_fmt = CString::new(doc_format).map_err(|_| CupsError {
+        message: "Document format contains invalid NUL byte".to_string(),
+    })?;
+    let c_rtype = CString::new(raster_type).map_err(|_| CupsError {
+        message: "Raster type contains invalid NUL byte".to_string(),
+    })?;
+    let c_media = CString::new(media_name).map_err(|_| CupsError {
+        message: "Media name contains invalid NUL byte".to_string(),
+    })?;
+    let c_mtype = media_type
+        .map(|s| {
+            CString::new(s).map_err(|_| CupsError {
+                message: "Media type contains invalid NUL byte".to_string(),
+            })
+        })
+        .transpose()?;
+    let c_sides = CString::new(sides).map_err(|_| CupsError {
+        message: "Sides contains invalid NUL byte".to_string(),
+    })?;
+
+    let mut raw = unsafe { std::mem::zeroed::<ImprintRasterConfig>() };
+    let mut err_buf = vec![0u8; 512];
+    let rc = unsafe {
+        imprint_build_raster_config(
+            c_uri.as_ptr(),
+            c_fmt.as_ptr(),
+            c_rtype.as_ptr(),
+            c_media.as_ptr(),
+            dpi as c_int,
+            if is_color { 1 } else { 0 },
+            c_mtype.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            c_sides.as_ptr(),
+            quality as c_int,
+            if details.supports_create_job { 1 } else { 0 },
+            &mut raw,
+            err_buf.as_mut_ptr() as *mut c_char,
+            err_buf.len(),
+        )
+    };
+    if rc != 0 {
+        unsafe { imprint_free_raster_config(&mut raw) };
+        return Err(c_err_message(&err_buf, "Failed to build raster config"));
+    }
+
+    let cfg = RasterConfig {
+        active_uri: unsafe { ptr_to_opt_string(raw.active_uri) }
+            .unwrap_or_else(|| details.active_uri.clone()),
+        document_format: unsafe { ptr_to_opt_string(raw.document_format) }.unwrap_or_default(),
+        raster_type: unsafe { ptr_to_opt_string(raw.raster_type) }.unwrap_or_default(),
+        media_name: unsafe { ptr_to_opt_string(raw.media_name) }.unwrap_or_default(),
+        media_width_mm100: raw.media_width_mm100 as i32,
+        media_length_mm100: raw.media_length_mm100 as i32,
+        xdpi: raw.xdpi as i32,
+        ydpi: raw.ydpi as i32,
+        pixel_width: raw.pixel_width as u32,
+        pixel_height: raw.pixel_height as u32,
+        is_color: raw.is_color != 0,
+        supports_create_job: raw.supports_create_job != 0,
+    };
     unsafe { imprint_free_raster_config(&mut raw) };
     Ok(cfg)
 }
@@ -1196,6 +1506,153 @@ impl Drop for RasterStream {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
             unsafe { imprint_raster_stream_free(self.ptr) };
+            self.ptr = std::ptr::null_mut();
+        }
+    }
+}
+
+/// Chunked HTTP streaming IPP `Print-Job` handle for PWG Raster / Apple Raster (URF).
+/// Writes each rendered page straight to the network socket in O(1 page) memory and
+/// supports clean mid-job cancellation.
+pub struct LiveRasterJob {
+    ptr: *mut ImprintLiveRasterJob,
+    cfg: RasterConfig,
+}
+
+impl LiveRasterJob {
+    pub fn new(
+        uri: &str,
+        fallback_uri: Option<&str>,
+        timeout_ms: i32,
+        job_name: &str,
+        cfg: &RasterConfig,
+        opts: Option<&PrintJobOptions>,
+        total_pages: u32,
+    ) -> Result<Self, CupsError> {
+        let c_uri = CString::new(uri).map_err(|_| CupsError {
+            message: "Printer URI contains invalid NUL byte".to_string(),
+        })?;
+        let c_fallback = match fallback_uri {
+            Some(f) if !f.is_empty() => Some(CString::new(f).map_err(|_| CupsError {
+                message: "Fallback URI contains invalid NUL byte".to_string(),
+            })?),
+            _ => None,
+        };
+        let c_job_name = CString::new(job_name).map_err(|_| CupsError {
+            message: "Job name contains invalid NUL byte".to_string(),
+        })?;
+        let c_cfg = OwnedCRasterConfig::new(cfg)?;
+        let c_opts = opts.map(OwnedCPrintOptions::new).transpose()?;
+        let mut ptr: *mut ImprintLiveRasterJob = std::ptr::null_mut();
+        let mut err_buf = vec![0u8; 512];
+
+        let rc = unsafe {
+            imprint_live_raster_job_new(
+                c_uri.as_ptr(),
+                c_fallback.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+                timeout_ms as c_int,
+                c_job_name.as_ptr(),
+                &c_cfg.raw,
+                c_opts.as_ref().map_or(std::ptr::null(), |o| &o.raw),
+                total_pages as c_uint,
+                &mut ptr,
+                err_buf.as_mut_ptr() as *mut c_char,
+                err_buf.len(),
+            )
+        };
+        if rc != 0 || ptr.is_null() {
+            if !ptr.is_null() {
+                unsafe { imprint_live_raster_job_cancel(ptr) };
+            }
+            return Err(c_err_message(
+                &err_buf,
+                "Failed to start streaming raster print job",
+            ));
+        }
+
+        Ok(Self {
+            ptr,
+            cfg: cfg.clone(),
+        })
+    }
+
+    pub fn write_page(
+        &mut self,
+        cairo_xrgb_data: &[u8],
+        stride: i32,
+        width: u32,
+        height: u32,
+    ) -> Result<(), CupsError> {
+        validate_surface_slice(cairo_xrgb_data, stride, width, height)?;
+        let mut err_buf = vec![0u8; 512];
+        let rc = unsafe {
+            imprint_live_raster_job_write_page(
+                self.ptr,
+                cairo_xrgb_data.as_ptr(),
+                stride as c_int,
+                width as c_uint,
+                height as c_uint,
+                err_buf.as_mut_ptr() as *mut c_char,
+                err_buf.len(),
+            )
+        };
+        if rc != 0 {
+            return Err(c_err_message(
+                &err_buf,
+                "Failed to stream raster page to printer",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<PrintJobResult, CupsError> {
+        let mut raw = unsafe { std::mem::zeroed::<ImprintPrintResult>() };
+        let mut err_buf = vec![0u8; 512];
+        let ptr = self.ptr;
+        self.ptr = std::ptr::null_mut();
+
+        let rc = unsafe {
+            imprint_live_raster_job_finish(
+                ptr,
+                &mut raw,
+                err_buf.as_mut_ptr() as *mut c_char,
+                err_buf.len(),
+            )
+        };
+        if rc != 0 {
+            unsafe { imprint_free_print_result(&mut raw) };
+            return Err(c_err_message(
+                &err_buf,
+                "Failed to finalize streaming raster print job",
+            ));
+        }
+
+        let result = PrintJobResult {
+            job_id: raw.job_id as i32,
+            bytes_sent: raw.bytes_sent,
+            active_uri: unsafe { ptr_to_opt_string(raw.active_uri) }
+                .unwrap_or_else(|| self.cfg.active_uri.clone()),
+            document_format: unsafe { ptr_to_opt_string(raw.document_format) }
+                .unwrap_or_else(|| self.cfg.document_format.clone()),
+            raster_config: self.cfg.clone(),
+        };
+        unsafe { imprint_free_print_result(&mut raw) };
+        Ok(result)
+    }
+
+    pub fn cancel(mut self) {
+        if !self.ptr.is_null() {
+            let ptr = self.ptr;
+            self.ptr = std::ptr::null_mut();
+            unsafe { imprint_live_raster_job_cancel(ptr) };
+        }
+    }
+}
+
+impl Drop for LiveRasterJob {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            unsafe { imprint_live_raster_job_cancel(self.ptr) };
             self.ptr = std::ptr::null_mut();
         }
     }
@@ -1711,6 +2168,48 @@ fn extract_host(authority_and_path: &str) -> String {
     authority.split(':').next().unwrap_or(authority).to_string()
 }
 
+/// Extracts `(host, port, resource)` from an `ipp://`, `ipps://`, or bare host string.
+/// Handles IPv4, hostnames, bracketed IPv6 (`ipps://[::1]:8631/ipp/queue`), custom ports,
+/// and falls back to port `631` and resource `"/ipp/print"`.
+pub fn parse_ipp_uri_parts(uri: &str) -> (String, i32, String) {
+    let trimmed = uri.trim();
+    let without_scheme = trimmed
+        .strip_prefix("ipps://")
+        .or_else(|| trimmed.strip_prefix("ipp://"))
+        .unwrap_or(trimmed);
+
+    let (authority, resource) = match without_scheme.find('/') {
+        Some(idx) => {
+            let path = without_scheme[idx..].trim();
+            let res = if path.is_empty() { "/ipp/print" } else { path };
+            (&without_scheme[..idx], res.to_string())
+        }
+        None => (without_scheme, "/ipp/print".to_string()),
+    };
+
+    let (host, port) = if authority.starts_with('[') {
+        if let Some(end) = authority.find(']') {
+            let h = authority[..=end].to_string();
+            let rest = &authority[end + 1..];
+            let p = rest
+                .strip_prefix(':')
+                .and_then(|s| s.parse::<i32>().ok())
+                .filter(|&p| p > 0)
+                .unwrap_or(631);
+            (h, p)
+        } else {
+            (authority.to_string(), 631)
+        }
+    } else if let Some((h, p_str)) = authority.rsplit_once(':') {
+        let p = p_str.parse::<i32>().ok().filter(|&p| p > 0).unwrap_or(631);
+        (h.to_string(), p)
+    } else {
+        (authority.to_string(), 631)
+    };
+
+    (host, port, resource)
+}
+
 fn ensure_ipp_path(scheme: &str, authority_and_path: &str) -> String {
     let (authority, path) = match authority_and_path.find('/') {
         Some(idx) => (&authority_and_path[..idx], &authority_and_path[idx..]),
@@ -1967,5 +2466,94 @@ mod tests {
             elapsed < std::time::Duration::from_secs(5),
             "probe_printer should honor HTTP I/O timeout instead of 60s default (took {elapsed:?})"
         );
+    }
+
+    #[test]
+    fn test_parse_ipp_uri_parts_variants() {
+        assert_eq!(
+            parse_ipp_uri_parts("ipps://192.168.1.50/ipp/print"),
+            ("192.168.1.50".to_string(), 631, "/ipp/print".to_string())
+        );
+        assert_eq!(
+            parse_ipp_uri_parts("ipp://127.0.0.1:8631/ipp/queue2"),
+            ("127.0.0.1".to_string(), 8631, "/ipp/queue2".to_string())
+        );
+        assert_eq!(
+            parse_ipp_uri_parts("ipps://[::1]:9631/ipp/color"),
+            ("[::1]".to_string(), 9631, "/ipp/color".to_string())
+        );
+        assert_eq!(
+            parse_ipp_uri_parts("printer.local"),
+            ("printer.local".to_string(), 631, "/ipp/print".to_string())
+        );
+    }
+
+    #[test]
+    fn test_duplex_sheet_count_and_local_raster_config() {
+        let mut opts = PrintJobOptions {
+            copies: 3,
+            sides: Some("one-sided".to_string()),
+            ..PrintJobOptions::default()
+        };
+        assert!(!opts.is_duplex());
+        assert_eq!(opts.sheet_count(3), 9);
+
+        opts.sides = Some("two-sided-long-edge".to_string());
+        assert!(opts.is_duplex());
+        assert_eq!(opts.sheet_count(1), 3);
+        assert_eq!(opts.sheet_count(2), 3);
+        assert_eq!(opts.sheet_count(3), 6);
+        assert_eq!(opts.sheet_count(4), 6);
+
+        let details = PrinterDetails {
+            active_uri: "ipp://127.0.0.1:18631/ipp/print".to_string(),
+            resolved_ip: "127.0.0.1".to_string(),
+            name: Some("Local".to_string()),
+            make_and_model: Some("Local".to_string()),
+            info: None,
+            location: None,
+            uuid: None,
+            firmware: None,
+            supply_info_uri: None,
+            more_info_uri: None,
+            state: PrinterState::Idle,
+            state_reasons: None,
+            color_mode_default: Some("auto".to_string()),
+            document_formats: Some("image/pwg-raster, image/urf".to_string()),
+            pwg_resolutions: Some("300dpi, 600dpi".to_string()),
+            printer_resolutions: None,
+            urf_supported: Some("RS300-600, W8, SRGB24".to_string()),
+            color_modes: Some("color, monochrome".to_string()),
+            sides_supported: Some("one-sided, two-sided-long-edge".to_string()),
+            sides_default: Some("one-sided".to_string()),
+            print_qualities: Some("normal".to_string()),
+            print_quality_default: Some("normal".to_string()),
+            media_types: Some("stationery".to_string()),
+            media_type_default: Some("stationery".to_string()),
+            media_supported: Some("iso_a4_210x297mm, na_letter_8.5x11in".to_string()),
+            media_ready: Some("iso_a4_210x297mm".to_string()),
+            media_default: Some("iso_a4_210x297mm".to_string()),
+            pwg_raster_types: Some("srgb_8, sgray_8".to_string()),
+            copies_max: 99,
+            supports_create_job: true,
+            operations_supported: None,
+            identify_actions: None,
+            supports_identify_printer: false,
+            markers: Vec::new(),
+        };
+
+        let cfg = build_raster_config_from_details(&details, Some(&opts)).unwrap();
+        assert_eq!(cfg.document_format, "image/pwg-raster");
+        assert_eq!(cfg.raster_type, "srgb_8");
+        assert_eq!(cfg.media_name, "iso_a4_210x297mm");
+        assert_eq!(cfg.xdpi, 300);
+        assert!(cfg.is_color);
+
+        opts.color_mode = Some("monochrome".to_string());
+        opts.resolution_dpi = Some(600);
+        let mono_cfg = build_raster_config_from_details(&details, Some(&opts)).unwrap();
+        assert_eq!(mono_cfg.raster_type, "sgray_8");
+        assert_eq!(mono_cfg.xdpi, 600);
+        assert!(!mono_cfg.is_color);
     }
 }

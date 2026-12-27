@@ -626,3 +626,17 @@ msgstr "Diagnóstico guardado (dados confidenciais ocultados)."
 
 msgid "Could Not Export Diagnostics"
 msgstr "Não foi possível exportar o diagnóstico"
+
+msgid "Toggle print options"
+msgstr "Alternar opções de impressão"
+
+msgid "Canceling print job…"
+msgstr "A cancelar o trabalho de impressão…"
+
+msgid "Print job canceled."
+msgstr "Trabalho de impressão cancelado."
+
+msgid "{count} sheet"
+msgid_plural "{count} sheets"
+msgstr[0] "{count} folha"
+msgstr[1] "{count} folhas"

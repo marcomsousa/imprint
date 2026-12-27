@@ -626,3 +626,17 @@ msgstr "Diagnostica salvata (dati sensibili oscurati)."
 
 msgid "Could Not Export Diagnostics"
 msgstr "Impossibile esportare la diagnostica"
+
+msgid "Toggle print options"
+msgstr "Mostra o nascondi le opzioni di stampa"
+
+msgid "Canceling print job…"
+msgstr "Annullamento del processo di stampa…"
+
+msgid "Print job canceled."
+msgstr "Processo di stampa annullato."
+
+msgid "{count} sheet"
+msgid_plural "{count} sheets"
+msgstr[0] "{count} foglio"
+msgstr[1] "{count} fogli"

@@ -8,18 +8,220 @@ use gtk4::{gio, glib};
 use libadwaita as adw;
 
 const APP_ID: &str = "io.github.marcomsousa.Imprint";
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn run_cli_discover(probe_target: Option<&str>) -> std::process::ExitCode {
-    println!("Imprint CLI (libcups {})", cups::cups_version());
+fn print_usage() {
+    println!(
+        "\
+Imprint {APP_VERSION} — Driverless IPP/IPPS Network Printing (libcups {})
+
+Usage:
+  imprint [file.pdf]                         Launch the GUI (optionally opening a PDF)
+  imprint --discover-cli [--json]            Discover IPP/IPPS printers on the local network
+  imprint --probe <ip-or-uri> [--json]       Query IPP capabilities of a printer
+  imprint --identify <ip-or-uri> [options]   Send IPP Identify-Printer signal
+      --action <action>                      Identify action (e.g. flash, sound, display)
+      --message <text>                       Optional message for the printer display
+      --dry-run                              Validate arguments without sending a signal
+  imprint --test-print <ip-or-uri> [options] Print a diagnostic test page
+      --dry-run                              Render & encode without submitting a job
+      --save-png <path>                      Save the rendered test page as PNG
+  imprint --print-pdf <ip-or-uri> <file.pdf> [options]
+      --pages <range>                        Page range (e.g. 1-3,5)
+      --copies <n>                           Number of copies
+      --color <mode>                         IPP print-color-mode
+      --sides <mode>                         one-sided, two-sided-long-edge, two-sided-short-edge
+      --media <keyword>                      PWG media keyword (e.g. iso_a4_210x297mm)
+      --media-type <type>                    IPP media-type keyword
+      --quality <draft|normal|high>          Print quality
+      --dpi <n>                              Raster resolution in DPI
+      --orientation <auto|portrait|landscape>
+      --scaling <fit|none|fill>              Page scaling mode
+      --password <pw>                        Unlock password-protected PDF
+      --dry-run                              Render & encode without submitting a job
+      --save-preview-png <path>              Save first page preview as PNG
+  imprint --diagnostics <ip-or-uri>          Print redacted printer diagnostics report
+  imprint -h, --help                         Show this help text and exit
+  imprint -V, --version                      Show version information and exit",
+        cups::cups_version()
+    );
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn json_opt_str(s: Option<&str>) -> String {
+    match s {
+        Some(v) => json_escape(v),
+        None => "null".to_string(),
+    }
+}
+
+fn json_csv_array(csv: Option<&str>) -> String {
+    let items: Vec<String> = csv
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(json_escape)
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
+fn format_discovered_json(printers: &[cups::DiscoveredPrinter]) -> String {
+    let mut items = Vec::with_capacity(printers.len());
+    for p in printers {
+        items.push(format!(
+            concat!(
+                "  {{\n",
+                "    \"name\": {},\n",
+                "    \"uri\": {},\n",
+                "    \"fallback_uri\": {},\n",
+                "    \"host\": {},\n",
+                "    \"port\": {},\n",
+                "    \"resource\": {},\n",
+                "    \"make_model\": {},\n",
+                "    \"uuid\": {},\n",
+                "    \"location\": {},\n",
+                "    \"is_ipps\": {},\n",
+                "    \"supports_color\": {},\n",
+                "    \"supports_duplex\": {},\n",
+                "    \"source\": {}\n",
+                "  }}"
+            ),
+            json_escape(&p.name),
+            json_escape(&p.uri),
+            json_opt_str(p.fallback_uri.as_deref()),
+            json_escape(&p.host),
+            p.port,
+            json_escape(&p.resource),
+            json_opt_str(p.make_and_model.as_deref()),
+            json_opt_str(p.uuid.as_deref()),
+            json_opt_str(p.location.as_deref()),
+            p.is_ipps,
+            p.supports_color,
+            p.supports_duplex,
+            json_escape(if p.is_manual { "manual" } else { "mdns" }),
+        ));
+    }
+    if items.is_empty() {
+        "[]\n".to_string()
+    } else {
+        format!("[\n{}\n]\n", items.join(",\n"))
+    }
+}
+
+fn format_details_json(d: &cups::PrinterDetails) -> String {
+    let markers_json: Vec<String> = d
+        .markers
+        .iter()
+        .map(|m| {
+            format!(
+                "{{\"name\": {}, \"type\": {}, \"color\": {}, \"level\": {}, \"low_level\": {}, \"high_level\": {}, \"is_low\": {}}}",
+                json_escape(&m.name),
+                json_escape(&m.marker_type),
+                json_escape(&m.color),
+                m.level,
+                m.low_level,
+                m.high_level,
+                m.is_low()
+            )
+        })
+        .collect();
+
+    format!(
+        concat!(
+            "{{\n",
+            "  \"name\": {},\n",
+            "  \"active_uri\": {},\n",
+            "  \"resolved_ip\": {},\n",
+            "  \"make_model\": {},\n",
+            "  \"location\": {},\n",
+            "  \"state\": {},\n",
+            "  \"state_reasons\": {},\n",
+            "  \"uuid\": {},\n",
+            "  \"firmware\": {},\n",
+            "  \"formats\": {},\n",
+            "  \"resolutions\": {},\n",
+            "  \"color_modes\": {},\n",
+            "  \"color_mode_default\": {},\n",
+            "  \"sides\": {},\n",
+            "  \"sides_default\": {},\n",
+            "  \"media\": {},\n",
+            "  \"media_ready\": {},\n",
+            "  \"media_default\": {},\n",
+            "  \"copies_max\": {},\n",
+            "  \"supports_create_job\": {},\n",
+            "  \"supports_identify_printer\": {},\n",
+            "  \"markers\": [{}]\n",
+            "}}\n"
+        ),
+        json_opt_str(d.name.as_deref()),
+        json_escape(&d.active_uri),
+        json_escape(&d.resolved_ip),
+        json_opt_str(d.make_and_model.as_deref()),
+        json_opt_str(d.location.as_deref()),
+        json_escape(d.state.label()),
+        json_opt_str(d.state_reasons.as_deref()),
+        json_opt_str(d.uuid.as_deref()),
+        json_opt_str(d.firmware.as_deref()),
+        json_csv_array(d.document_formats.as_deref()),
+        json_csv_array(
+            d.pwg_resolutions
+                .as_deref()
+                .or(d.printer_resolutions.as_deref())
+        ),
+        json_csv_array(d.color_modes.as_deref()),
+        json_opt_str(d.color_mode_default.as_deref()),
+        json_csv_array(d.sides_supported.as_deref()),
+        json_opt_str(d.sides_default.as_deref()),
+        json_csv_array(d.media_supported.as_deref()),
+        json_csv_array(d.media_ready.as_deref()),
+        json_opt_str(d.media_default.as_deref()),
+        d.copies_max,
+        d.supports_create_job,
+        d.supports_identify_printer,
+        markers_json.join(", "),
+    )
+}
+
+fn run_cli_discover(probe_target: Option<&str>, json_output: bool) -> std::process::ExitCode {
+    if !json_output {
+        println!("Imprint CLI (libcups {})", cups::cups_version());
+    }
 
     if let Some(target) = probe_target {
         match cups::normalize_manual_uri(target) {
             Ok((uri, fallback, _host)) => {
-                println!("Probing {uri}...");
+                if !json_output {
+                    println!("Probing {uri}...");
+                }
                 match cups::probe_printer(&uri, fallback.as_deref(), 5000) {
                     Ok(details) => {
+                        if json_output {
+                            print!("{}", format_details_json(&details));
+                            return std::process::ExitCode::SUCCESS;
+                        }
                         print_printer_details(&details);
-                        match cups::query_raster_config(&details.active_uri, fallback.as_deref(), 5000) {
+                        match cups::build_raster_config_from_details(&details, None) {
                             Ok(cfg) => {
                                 println!(
                                     "    Test Print  : {} · {} · {}x{} dpi · {} ({}x{} px)",
@@ -51,7 +253,9 @@ fn run_cli_discover(probe_target: Option<&str>) -> std::process::ExitCode {
         }
     }
 
-    println!("Scanning local network for IPP/IPPS printers...");
+    if !json_output {
+        println!("Scanning local network for IPP/IPPS printers...");
+    }
     let printers = match cups::discover_printers(5000) {
         Ok(list) => list,
         Err(e) => {
@@ -59,6 +263,11 @@ fn run_cli_discover(probe_target: Option<&str>) -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
+
+    if json_output {
+        print!("{}", format_discovered_json(&printers));
+        return std::process::ExitCode::SUCCESS;
+    }
 
     if printers.is_empty() {
         println!("No IPP/IPPS printers discovered.");
@@ -376,6 +585,51 @@ fn run_cli_print_pdf(args: &[String], pos: usize) -> std::process::ExitCode {
     }
 }
 
+fn run_cli_identify(args: &[String], pos: usize) -> std::process::ExitCode {
+    let target = args
+        .get(pos + 1)
+        .map(String::as_str)
+        .filter(|s| !s.starts_with('-'));
+    let Some(target) = target else {
+        eprintln!(
+            "Usage: imprint --identify <ip-or-uri> [--action <action>] [--message <text>] [--dry-run]"
+        );
+        return std::process::ExitCode::FAILURE;
+    };
+
+    let (uri, fallback, _host) = match cups::normalize_manual_uri(target) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("Invalid target '{target}': {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    let action = arg_value(args, "--action");
+    let message = arg_value_raw(args, "--message");
+    let dry_run = args.iter().any(|a| a == "--dry-run") || test_page::is_env_dry_run();
+
+    if dry_run {
+        println!(
+            "Identify dry-run OK for {uri} (action: {}, message: {}, not sent)",
+            action.unwrap_or("default"),
+            message.unwrap_or("none")
+        );
+        return std::process::ExitCode::SUCCESS;
+    }
+
+    match cups::identify_printer(&uri, fallback.as_deref(), 5000, action, message) {
+        Ok(()) => {
+            println!("Identify signal sent to {uri}.");
+            std::process::ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("Identify-Printer failed: {e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
 fn run_cli_diagnostics(target: Option<&str>) -> std::process::ExitCode {
     let Some(target) = target else {
         eprintln!("Usage: imprint --diagnostics <ip-or-uri>");
@@ -390,7 +644,6 @@ fn run_cli_diagnostics(target: Option<&str>) -> std::process::ExitCode {
         }
     };
 
-    let is_ipps = uri.starts_with("ipps://");
     let details = match cups::probe_printer(&uri, fallback.as_deref(), 5000) {
         Ok(d) => d,
         Err(e) => {
@@ -399,17 +652,26 @@ fn run_cli_diagnostics(target: Option<&str>) -> std::process::ExitCode {
         }
     };
 
+    let is_ipps = details.active_uri.starts_with("ipps://");
+    let (parsed_host, parsed_port, parsed_resource) =
+        cups::parse_ipp_uri_parts(&details.active_uri);
+    let resolved_host = if parsed_host.is_empty() {
+        host.clone()
+    } else {
+        parsed_host
+    };
+
     let discovered = cups::DiscoveredPrinter {
         name: details
             .make_and_model
             .clone()
             .or_else(|| details.name.clone())
-            .unwrap_or_else(|| host.clone()),
+            .unwrap_or_else(|| resolved_host.clone()),
         uri: details.active_uri.clone(),
         fallback_uri: fallback,
-        host,
-        port: 631,
-        resource: "/ipp/print".to_string(),
+        host: resolved_host,
+        port: parsed_port,
+        resource: parsed_resource,
         make_and_model: details.make_and_model.clone(),
         uuid: details.uuid.clone(),
         location: details.location.clone(),
@@ -453,8 +715,17 @@ fn ensure_window(
 
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print_usage();
+        return glib::ExitCode::SUCCESS;
+    }
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("imprint {APP_VERSION}");
+        return glib::ExitCode::SUCCESS;
+    }
+    let json_output = args.iter().any(|a| a == "--json");
     if args.iter().any(|a| a == "--discover-cli") {
-        let code = run_cli_discover(None);
+        let code = run_cli_discover(None, json_output);
         return if code == std::process::ExitCode::SUCCESS {
             glib::ExitCode::SUCCESS
         } else {
@@ -463,7 +734,15 @@ fn main() -> glib::ExitCode {
     }
     if let Some(pos) = args.iter().position(|a| a == "--probe") {
         let target = args.get(pos + 1).map(String::as_str);
-        let code = run_cli_discover(target);
+        let code = run_cli_discover(target, json_output);
+        return if code == std::process::ExitCode::SUCCESS {
+            glib::ExitCode::SUCCESS
+        } else {
+            glib::ExitCode::FAILURE
+        };
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--identify") {
+        let code = run_cli_identify(&args, pos);
         return if code == std::process::ExitCode::SUCCESS {
             glib::ExitCode::SUCCESS
         } else {

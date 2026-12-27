@@ -6,20 +6,68 @@
 
   <name>Imprint</name>
   <summary>Driverless network printing</summary>
+  <summary xml:lang="es">Impresión en red sin controladores</summary>
+  <summary xml:lang="pt">Impressão em rede sem drivers</summary>
+  <summary xml:lang="fr">Impression réseau sans pilote</summary>
+  <summary xml:lang="de">Treiberloses Netzwerkdrucken</summary>
+  <summary xml:lang="it">Stampa di rete senza driver</summary>
 
   <description>
-    <p>
-      Imprint is a modern GTK4 and Libadwaita desktop application built on libcups 3.0
-      for direct, driverless IPP and IPPS network printing without legacy PPD drivers
-      or depending on a host CUPS daemon.
-    </p>
+    <p>Print directly to network printers on Linux — no drivers, no CUPS setup, and no system changes required.</p>
+    <p xml:lang="es">Imprime directamente en impresoras de red en Linux: sin controladores, sin configurar CUPS y sin cambios en el sistema.</p>
+    <p xml:lang="pt">Imprima diretamente em impressoras de rede no Linux — sem drivers, sem configuração do CUPS e sem alterações no sistema.</p>
+    <p xml:lang="fr">Imprimez directement sur vos imprimantes réseau sous Linux — sans pilotes, sans configuration CUPS et sans modification du système.</p>
+    <p xml:lang="de">Drucken Sie direkt auf Netzwerkdruckern unter Linux — ohne Treiber, ohne CUPS-Einrichtung und ohne Systemänderungen.</p>
+    <p xml:lang="it">Stampa direttamente sulle stampanti di rete su Linux: senza driver, senza configurazione CUPS e senza modifiche al sistema.</p>
+
+    <p>Imprint talks straight to modern Wi-Fi and Ethernet printers from a self-contained user-space Flatpak. Open the app, pick your printer, and print a PDF or diagnostic test page — without installing vendor driver packages, configuring PPD files, or running a host CUPS daemon.</p>
+    <p xml:lang="es">Imprint se comunica directamente con impresoras Wi-Fi y Ethernet modernas desde un Flatpak autónomo en espacio de usuario. Abre la aplicación, elige tu impresora e imprime un PDF o una página de prueba de diagnóstico, sin instalar paquetes de controladores del fabricante, configurar archivos PPD ni ejecutar un demonio CUPS en el sistema.</p>
+    <p xml:lang="pt">O Imprint comunica diretamente com impressoras Wi-Fi e Ethernet modernas a partir de um Flatpak autónomo em espaço de utilizador. Abra a aplicação, escolha a sua impressora e imprima um PDF ou uma página de teste de diagnóstico — sem instalar pacotes de drivers do fabricante, configurar ficheiros PPD nem executar um daemon CUPS no sistema.</p>
+    <p xml:lang="fr">Imprint communique directement avec les imprimantes Wi-Fi et Ethernet modernes depuis un Flatpak autonome en espace utilisateur. Ouvrez l’application, choisissez votre imprimante et imprimez un PDF ou une page de test de diagnostic — sans installer de pilotes fabricant, configurer de fichiers PPD ni exécuter de démon CUPS sur le système.</p>
+    <p xml:lang="de">Imprint spricht aus einem eigenständigen Flatpak im Benutzerbereich direkt mit modernen WLAN- und Ethernet-Druckern. App öffnen, Drucker wählen und ein PDF oder eine Diagnosetestseite drucken — ganz ohne Herstellertreiber, PPD-Dateien oder einen lokalen CUPS-Dienst.</p>
+    <p xml:lang="it">Imprint comunica direttamente con le moderne stampanti Wi-Fi ed Ethernet da un Flatpak autonomo in spazio utente. Apri l’app, scegli la stampante e stampa un PDF o una pagina di prova diagnostica, senza installare driver del produttore, configurare file PPD o eseguire un demone CUPS sull’host.</p>
+
     <p>Features:</p>
+    <p xml:lang="es">Características:</p>
+    <p xml:lang="pt">Funcionalidades:</p>
+    <p xml:lang="fr">Fonctionnalités :</p>
+    <p xml:lang="de">Funktionen:</p>
+    <p xml:lang="it">Funzionalità:</p>
     <ul>
-      <li>Automatic DNS-SD discovery of IPP and IPPS printers over mDNS, plus manual IP/URI entry saved across restarts</li>
-      <li>Live printer status inspection, color-coded ink and toner levels, firmware details, and direct web interface links</li>
-      <li>Direct PDF printing with an interactive live Print Preview canvas (page navigation, zoom, drag-to-pan, monochrome preview, and keyboard shortcuts)</li>
-      <li>Dynamic IPP job options including copies, custom page ranges, color mode, duplex printing, paper size, media type, print quality, DPI resolution, orientation, and scaling</li>
-      <li>Vector diagnostic Test Print page to verify printer alignment, color reproduction, and ink health</li>
+      <li>Automatic discovery of Wi-Fi and Ethernet printers on your network, plus manual IP or URI entry saved across restarts</li>
+      <li xml:lang="es">Detección automática de impresoras Wi-Fi y Ethernet en tu red, además de entrada manual por IP o URI guardada entre reinicios</li>
+      <li xml:lang="pt">Deteção automática de impressoras Wi-Fi e Ethernet na sua rede, além de adição manual por IP ou URI guardada entre reinícios</li>
+      <li xml:lang="fr">Découverte automatique des imprimantes Wi-Fi et Ethernet sur votre réseau, ainsi que l’ajout manuel par IP ou URI conservé entre les redémarrages</li>
+      <li xml:lang="de">Automatische Erkennung von WLAN- und Ethernet-Druckern im Netzwerk sowie manuelle IP- oder URI-Eingabe, die über Neustarts erhalten bleibt</li>
+      <li xml:lang="it">Rilevamento automatico delle stampanti Wi-Fi ed Ethernet in rete e inserimento manuale tramite IP o URI salvato tra i riavvii</li>
+
+      <li>Live printer status, color-coded ink and toner levels, firmware details, identify signal, and direct links to the printer web interface</li>
+      <li xml:lang="es">Estado de la impresora en tiempo real, niveles de tinta y tóner por color, versión de firmware, señal para identificarla y acceso directo a su interfaz web</li>
+      <li xml:lang="pt">Estado da impressora em tempo real, níveis de tinta e toner por cor, versão de firmware, sinal de identificação e acesso direto à interface web</li>
+      <li xml:lang="fr">État de l’imprimante en temps réel, niveaux d’encre et de toner par couleur, version du firmware, signal d’identification et accès direct à l’interface web</li>
+      <li xml:lang="de">Live-Druckerstatus, farbcodierte Tinten- und Tonerstände, Firmware-Details, Identifizierungssignal und direkte Links zur Weboberfläche</li>
+      <li xml:lang="it">Stato della stampante in tempo reale, livelli di inchiostro e toner con codice colore, dettagli firmware, segnale di identificazione e link diretto all’interfaccia web</li>
+
+      <li>PDF printing with live Print Preview (page navigation, crisp zoom, drag-to-pan, grayscale preview, keyboard shortcuts, and password-protected PDF unlocking)</li>
+      <li xml:lang="es">Impresión de PDF con vista previa interactiva en tiempo real (navegación de páginas, zoom nítido, desplazamiento, vista en escala de grises, atajos de teclado y desbloqueo de PDF protegidos con contraseña)</li>
+      <li xml:lang="pt">Impressão de PDF com pré-visualização interativa (navegação de páginas, zoom nítido, arrastar para mover, pré-visualização em tons de cinzento, atalhos de teclado e desbloqueio de PDF protegidos por palavra-passe)</li>
+      <li xml:lang="fr">Impression PDF avec aperçu interactif en direct (navigation, zoom net, déplacement par glisser, aperçu en niveaux de gris, raccourcis clavier et déverrouillage des PDF protégés par mot de passe)</li>
+      <li xml:lang="de">PDF-Druck mit Live-Druckvorschau (Seitennavigation, scharfer Zoom, Verschieben per Ziehen, Graustufenvorschau, Tastenkürzel und Entsperren passwortgeschützter PDFs)</li>
+      <li xml:lang="it">Stampa PDF con anteprima interattiva in tempo reale (navigazione pagine, zoom nitido, trascinamento, anteprima in scala di grigi, scorciatoie da tastiera e sblocco di PDF protetti da password)</li>
+
+      <li>Full job and printer options including copies, custom page ranges, color mode, two-sided printing, paper size, media type, print quality, resolution, orientation, and scaling</li>
+      <li xml:lang="es">Opciones completas de impresión: copias, intervalos de páginas, modo de color, impresión a doble cara, tamaño y tipo de papel, calidad, resolución, orientación y escala</li>
+      <li xml:lang="pt">Opções completas de impressão: cópias, intervalos de páginas, modo de cor, impressão frente e verso, tamanho e tipo de papel, qualidade, resolução, orientação e escala</li>
+      <li xml:lang="fr">Options d’impression complètes : copies, plages de pages, mode couleur, recto verso, format et type de papier, qualité, résolution, orientation et mise à l’échelle</li>
+      <li xml:lang="de">Umfassende Druckoptionen: Kopien, benutzerdefinierte Seitenbereiche, Farbmodus, beidseitiger Druck, Papierformat und -typ, Qualität, Auflösung, Ausrichtung und Skalierung</li>
+      <li xml:lang="it">Opzioni complete di stampa: copie, intervalli di pagine, modalità colore, stampa fronte-retro, formato e tipo di carta, qualità, risoluzione, orientamento e ridimensionamento</li>
+
+      <li>Built-in diagnostic Test Print page to check alignment, colors, and ink health</li>
+      <li xml:lang="es">Página de prueba de diagnóstico integrada para comprobar alineación, colores y estado de la tinta</li>
+      <li xml:lang="pt">Página de teste de diagnóstico integrada para verificar alinhamento, cores e estado da tinta</li>
+      <li xml:lang="fr">Page de test de diagnostic intégrée pour vérifier l’alignement, les couleurs et l’état des encres</li>
+      <li xml:lang="de">Integrierte Diagnosetestseite zum Prüfen von Ausrichtung, Farben und Tintenzustand</li>
+      <li xml:lang="it">Pagina di prova diagnostica integrata per verificare allineamento, colori e stato dell’inchiostro</li>
     </ul>
   </description>
 
@@ -52,10 +100,20 @@
   <screenshots>
     <screenshot type="default">
       <caption>Main window showing live printer status, ink levels, and IPP capabilities</caption>
+      <caption xml:lang="es">Ventana principal con estado de la impresora en tiempo real, niveles de tinta y capacidades IPP</caption>
+      <caption xml:lang="pt">Janela principal com estado da impressora em tempo real, níveis de tinta e capacidades IPP</caption>
+      <caption xml:lang="fr">Fenêtre principale affichant l’état de l’imprimante, les niveaux d’encre et les capacités IPP</caption>
+      <caption xml:lang="de">Hauptfenster mit Live-Druckerstatus, Tintenständen und IPP-Funktionen</caption>
+      <caption xml:lang="it">Finestra principale con stato della stampante, livelli di inchiostro e funzionalità IPP</caption>
       <image>https://raw.githubusercontent.com/marcomsousa/imprint/8967aac25a1226454c86261af29f2fb9ddf4feb5/data/screenshots/main-window.png</image>
     </screenshot>
     <screenshot>
       <caption>Interactive PDF Print Preview with dynamic IPP printer options</caption>
+      <caption xml:lang="es">Vista previa interactiva de impresión PDF con opciones dinámicas de la impresora IPP</caption>
+      <caption xml:lang="pt">Pré-visualização interativa de impressão PDF com opções dinâmicas da impressora IPP</caption>
+      <caption xml:lang="fr">Aperçu avant impression PDF interactif avec options d’imprimante IPP dynamiques</caption>
+      <caption xml:lang="de">Interaktive PDF-Druckvorschau mit dynamischen IPP-Druckeroptionen</caption>
+      <caption xml:lang="it">Anteprima di stampa PDF interattiva con opzioni dinamiche della stampante IPP</caption>
       <image>https://raw.githubusercontent.com/marcomsousa/imprint/8967aac25a1226454c86261af29f2fb9ddf4feb5/data/screenshots/print-preview.png</image>
     </screenshot>
   </screenshots>

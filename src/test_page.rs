@@ -500,7 +500,10 @@ pub fn print_test_page(
     save_png: Option<&Path>,
 ) -> Result<PrintJobResult, CupsError> {
     let effective_dry_run = dry_run || is_env_dry_run();
-    let cfg = cups::query_raster_config(uri, fallback_uri, 10_000)?;
+    let cfg = match details {
+        Some(d) => cups::build_raster_config_from_details(d, None)?,
+        None => cups::query_raster_config(uri, fallback_uri, 10_000)?,
+    };
     let page = render_test_page(&cfg, details, printer_label)?;
     if let Some(path) = save_png {
         page.save_png(path)?;

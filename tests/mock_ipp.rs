@@ -943,6 +943,17 @@ fn discover_cli_and_api_find_live_ippeveprinter() {
         "printer model '{}' missing from --discover-cli output:\n{cli_out}",
         p.model
     );
+
+    let json_out = run_ok(imprint(&["--discover-cli", "--json"]));
+    let trimmed = json_out.trim();
+    assert!(
+        trimmed.starts_with('[') && trimmed.ends_with(']'),
+        "expected JSON array from --discover-cli --json:\n{json_out}"
+    );
+    assert!(
+        trimmed.contains(&p.name) && trimmed.contains("\"uri\":") && trimmed.contains("\"source\": \"mdns\""),
+        "expected live mock printer in --discover-cli --json:\n{json_out}"
+    );
 }
 
 // --- TLS (ipps://) & ipps:// -> ipp:// fallback --------------------------------------
@@ -1186,5 +1197,215 @@ fn emulated_copies_and_urf_headers_on_mono_urf_printer() {
     assert!(
         matches!(env.get("IPP_COPIES").map(String::as_str), None | Some("1")),
         "expected client-side emulated copies, got IPP_COPIES in env={env:?}"
+    );
+}
+
+#[test]
+fn cli_help_and_version_exit_zero() {
+    let help = run_ok(imprint(&["--help"]));
+    assert!(help.contains("--discover-cli"), "{help}");
+    assert!(help.contains("--identify"), "{help}");
+    assert!(help.contains("--json"), "{help}");
+
+    let ver = run_ok(imprint(&["--version"]));
+    assert!(
+        ver.trim().starts_with(&format!("imprint {}", env!("CARGO_PKG_VERSION"))),
+        "{ver}"
+    );
+}
+
+#[test]
+fn probe_json_and_identify_cli() {
+    if !mock_available() {
+        return;
+    }
+    let p = MockPrinter::start(Kind::Color);
+    let json = run_ok(imprint(&["--probe", &p.uri, "--json"]));
+    assert!(json.trim_start().starts_with('{'), "{json}");
+    assert!(json.contains("\"active_uri\":"), "{json}");
+    assert!(json.contains("\"make_model\":"), "{json}");
+    assert!(json.contains("\"formats\":"), "{json}");
+    assert!(json.contains("\"image/pwg-raster\""), "{json}");
+
+    let dry = run_ok(imprint(&["--identify", &p.uri, "--action", "flash", "--dry-run"]));
+    assert!(dry.contains("Identify dry-run OK"), "{dry}");
+
+    let identify_out = imprint(&[
+        "--identify",
+        &p.uri,
+        "--action",
+        "display",
+        "--message",
+        "Imprint test",
+    ])
+    .output()
+    .expect("run --identify");
+    if identify_out.status.success() {
+        let stdout = String::from_utf8_lossy(&identify_out.stdout);
+        assert!(stdout.contains("Identify signal sent"), "{stdout}");
+    } else {
+        let stderr = String::from_utf8_lossy(&identify_out.stderr);
+        assert!(
+            stderr.contains("not-supported") || stderr.contains("Identify-Printer failed"),
+            "unexpected identify failure: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn streaming_raster_duplex_odd_page_emulated_copies_pads_blank_back() {
+    if !mock_available() {
+        return;
+    }
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+
+    let p = MockPrinter::start(Kind::MonoUrf);
+    let mut details = imprint::cups::probe_printer(&p.uri, None, 5000).expect("probe mono urf");
+    // Force client-side copy emulation even if ippeveprinter advertises copies > 1.
+    details.copies_max = 1;
+
+    let pdf_path = fixture("sample-3p.pdf");
+    let doc = Arc::new(Mutex::new(
+        imprint::pdf::PdfDocument::open(&pdf_path).expect("open sample-3p.pdf"),
+    ));
+    let mut opts = imprint::cups::PrintJobOptions::from_printer_details(&details);
+    opts.copies = 2;
+    opts.sides = Some("two-sided-long-edge".to_string());
+    opts.color_mode = Some("monochrome".to_string());
+
+    let cancel = AtomicBool::new(false);
+    let mut progress_steps = Vec::new();
+    let summary = imprint::pdf::print_pdf_document(
+        &p.uri,
+        None,
+        Some(&details),
+        &doc,
+        Some(&pdf_path),
+        "duplex-odd-emulated.pdf",
+        false,
+        &opts,
+        false,
+        None,
+        &cancel,
+        &mut |step, total| progress_steps.push((step, total)),
+    )
+    .expect("streaming duplex odd-page emulated copies should succeed");
+
+    assert_eq!(summary.pages_printed, 3);
+    assert_eq!(summary.total_sheets, 4, "3 pages duplex = 2 sheets/copy * 2 copies = 4");
+    assert_eq!(progress_steps.last().copied(), Some((7, 7)));
+
+    let data = fs::read(p.last_spool_file()).expect("read URF spool");
+    let (declared_pages, pages) = parse_urf_raster(&data).expect("parse URF raster");
+    assert_eq!(declared_pages, 7, "expected 3 + 1 blank back + 3 pages");
+    assert_eq!(pages.len(), 7);
+}
+
+#[test]
+fn streaming_raster_mid_job_cancel_returns_canceled() {
+    if !mock_available() {
+        return;
+    }
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let p = MockPrinter::start(Kind::Color);
+    let details = imprint::cups::probe_printer(&p.uri, None, 5000).expect("probe color");
+    let pdf_path = fixture("sample-3p.pdf");
+    let doc = Arc::new(Mutex::new(
+        imprint::pdf::PdfDocument::open(&pdf_path).expect("open sample-3p.pdf"),
+    ));
+    let opts = imprint::cups::PrintJobOptions::from_printer_details(&details);
+    let cancel = AtomicBool::new(false);
+    let mut calls = 0usize;
+
+    let res = imprint::pdf::print_pdf_document(
+        &p.uri,
+        None,
+        Some(&details),
+        &doc,
+        Some(&pdf_path),
+        "cancel-test.pdf",
+        false,
+        &opts,
+        false,
+        None,
+        &cancel,
+        &mut |step, _total| {
+            calls += 1;
+            if step == 1 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        },
+    );
+
+    assert!(
+        matches!(res, Err(imprint::pdf::PdfPrintError::Canceled)),
+        "expected Canceled, got {res:?}"
+    );
+    assert_eq!(calls, 1, "should stop immediately after page 1 callback");
+}
+
+#[test]
+fn direct_pdf_forwards_orientation_and_scaling_and_page_ranges() {
+    if !mock_available() {
+        return;
+    }
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+
+    let p = MockPrinter::start(Kind::PdfOnly);
+    let details = imprint::cups::probe_printer(&p.uri, None, 5000).expect("probe pdf-only");
+    let pdf_path = fixture("sample-3p.pdf");
+    let doc = Arc::new(Mutex::new(
+        imprint::pdf::PdfDocument::open(&pdf_path).expect("open sample-3p.pdf"),
+    ));
+    let mut opts = imprint::cups::PrintJobOptions::from_printer_details(&details);
+    opts.page_range = "1-2".to_string();
+    opts.orientation = imprint::cups::PageOrientation::Landscape;
+    opts.scaling = imprint::cups::PageScaling::ActualSize;
+
+    let cancel = AtomicBool::new(false);
+    let summary = imprint::pdf::print_pdf_document(
+        &p.uri,
+        None,
+        Some(&details),
+        &doc,
+        Some(&pdf_path),
+        "direct-pdf-opts.pdf",
+        false,
+        &opts,
+        false,
+        None,
+        &cancel,
+        &mut |_, _| {},
+    )
+    .expect("direct pdf with orientation/scaling/page-ranges should succeed");
+
+    assert_eq!(summary.result.document_format, "application/pdf");
+    assert_eq!(summary.pages_printed, 2);
+    assert_eq!(read_prefix(&p.last_spool_file(), PDF_MAGIC.len()), PDF_MAGIC);
+
+    let env = p.wait_job_env(1);
+    assert_eq!(
+        env.get("CONTENT_TYPE").map(String::as_str),
+        Some("application/pdf"),
+        "env={env:?}"
+    );
+    assert_eq!(
+        env.get("IPP_ORIENTATION_REQUESTED").map(String::as_str),
+        Some("landscape"),
+        "env={env:?}"
+    );
+    assert_eq!(
+        env.get("IPP_PRINT_SCALING").map(String::as_str),
+        Some("none"),
+        "env={env:?}"
+    );
+    assert_eq!(
+        env.get("IPP_PAGE_RANGES").map(String::as_str),
+        Some("1-2"),
+        "env={env:?}"
     );
 }

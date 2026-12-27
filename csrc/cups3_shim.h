@@ -85,6 +85,11 @@ typedef struct {
     int print_quality;          /* 0 = normal (4); 3=draft, 4=normal, 5=high */
     int resolution_dpi;         /* 0 = auto (prefer 300 or requested) */
     int copies;                 /* <= 0 treated as 1 */
+    int orientation_requested;  /* 0 = omit; 3=portrait, 4=landscape, 5/6=reverse */
+    const char *print_scaling;  /* NULL or empty = omit; "fit", "none", "fill" */
+    const int *page_range_lowers;
+    const int *page_range_uppers;
+    int num_page_ranges;
 } ImprintPrintOptions;
 
 const char *imprint_cups_version(void);
@@ -166,6 +171,22 @@ int imprint_query_raster_config_with_options(
     size_t err_buf_len
 );
 
+int imprint_build_raster_config(
+    const char *active_uri,
+    const char *document_format,
+    const char *raster_type,
+    const char *media_name,
+    int dpi,
+    int is_color,
+    const char *media_type,
+    const char *sides,
+    int quality,
+    int supports_create_job,
+    ImprintRasterConfig *out,
+    char *err_buf,
+    size_t err_buf_len
+);
+
 void imprint_free_raster_config(ImprintRasterConfig *cfg);
 
 int imprint_encode_raster_page(
@@ -212,6 +233,40 @@ int imprint_raster_stream_finish(
 );
 
 void imprint_raster_stream_free(ImprintRasterStream *stream);
+
+typedef struct ImprintLiveRasterJob ImprintLiveRasterJob;
+
+int imprint_live_raster_job_new(
+    const char *uri,
+    const char *fallback_uri,
+    int timeout_ms,
+    const char *job_name,
+    const ImprintRasterConfig *cfg,
+    const ImprintPrintOptions *opts,
+    unsigned int total_pages,
+    ImprintLiveRasterJob **out,
+    char *err_buf,
+    size_t err_buf_len
+);
+
+int imprint_live_raster_job_write_page(
+    ImprintLiveRasterJob *job,
+    const uint8_t *cairo_xrgb_data,
+    int stride,
+    unsigned int width,
+    unsigned int height,
+    char *err_buf,
+    size_t err_buf_len
+);
+
+int imprint_live_raster_job_finish(
+    ImprintLiveRasterJob *job,
+    ImprintPrintResult *out,
+    char *err_buf,
+    size_t err_buf_len
+);
+
+void imprint_live_raster_job_cancel(ImprintLiveRasterJob *job);
 
 int imprint_submit_document(
     const char *uri,

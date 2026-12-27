@@ -1,13 +1,12 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc;
-use std::time::Duration;
 
 use adw::prelude::*;
 use gtk4::{self as gtk, gdk, gio, glib};
 use libadwaita as adw;
 
+use crate::bg;
 use crate::cups::{
     self, DiscoveredPrinter, PrinterDetails, PrinterState, best_raster_capability_ui,
     normalize_manual_uri,
@@ -23,6 +22,57 @@ const APP_ID: &str = "io.github.marcomsousa.Imprint";
 struct PrinterEntry {
     discovered: DiscoveredPrinter,
     details: Option<PrinterDetails>,
+}
+
+fn same_printer_queue(a: &DiscoveredPrinter, b: &DiscoveredPrinter) -> bool {
+    if a.uri == b.uri {
+        return true;
+    }
+    if let (Some(ua), Some(ub)) = (a.uuid.as_deref(), b.uuid.as_deref())
+        && !ua.trim().is_empty()
+        && ua.eq_ignore_ascii_case(ub)
+    {
+        return true;
+    }
+    if a.fallback_uri.as_deref().is_some_and(|fa| fa == b.uri)
+        || b.fallback_uri.as_deref().is_some_and(|fb| fb == a.uri)
+    {
+        return true;
+    }
+    a.host.eq_ignore_ascii_case(&b.host) && a.port == b.port && a.resource == b.resource
+}
+
+fn merge_discovered_printers(
+    existing: &[PrinterEntry],
+    discovered: Vec<DiscoveredPrinter>,
+) -> Vec<PrinterEntry> {
+    let mut entries: Vec<PrinterEntry> = discovered
+        .into_iter()
+        .map(|d| {
+            let cached_details = existing
+                .iter()
+                .find(|prev| same_printer_queue(&prev.discovered, &d))
+                .and_then(|prev| prev.details.clone());
+            PrinterEntry {
+                discovered: d,
+                details: cached_details,
+            }
+        })
+        .collect();
+
+    let manual_entries: Vec<PrinterEntry> = existing
+        .iter()
+        .filter(|entry| {
+            entry.discovered.is_manual
+                && !entries
+                    .iter()
+                    .any(|e| same_printer_queue(&e.discovered, &entry.discovered))
+        })
+        .cloned()
+        .collect();
+
+    entries.extend(manual_entries);
+    entries
 }
 
 pub struct ImprintWindow {
@@ -633,27 +683,15 @@ impl ImprintWindow {
             self.sidebar_stack.set_visible_child_name("scanning");
         }
 
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let res = cups::discover_printers(5000);
-            let _ = tx.send(res);
-        });
-
         let this = Rc::clone(self);
-        glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
-            Ok(result) => {
+        bg::spawn_once(
+            move || cups::discover_printers(5000),
+            move |result| {
                 *this.discovering.borrow_mut() = false;
                 this.refresh_button.set_sensitive(true);
                 this.handle_discovery_result(result);
-                glib::ControlFlow::Break
-            }
-            Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                *this.discovering.borrow_mut() = false;
-                this.refresh_button.set_sensitive(true);
-                glib::ControlFlow::Break
-            }
-        });
+            },
+        );
     }
 
     fn handle_discovery_result(
@@ -665,28 +703,7 @@ impl ImprintWindow {
                 let prev_selected_uri = (*self.selected_index.borrow())
                     .and_then(|idx| self.printers.borrow().get(idx).map(|e| e.discovered.uri.clone()));
 
-                // Preserve any manually added printers that aren't already in the mDNS result
-                let manual_entries: Vec<PrinterEntry> = self
-                    .printers
-                    .borrow()
-                    .iter()
-                    .filter(|entry| {
-                        entry.discovered.is_manual
-                            && !discovered
-                                .iter()
-                                .any(|d| d.uri == entry.discovered.uri || d.host == entry.discovered.host)
-                    })
-                    .cloned()
-                    .collect();
-
-                let mut entries: Vec<PrinterEntry> = discovered
-                    .into_iter()
-                    .map(|d| PrinterEntry {
-                        discovered: d,
-                        details: None,
-                    })
-                    .collect();
-                entries.extend(manual_entries);
+                let entries = merge_discovered_printers(&self.printers.borrow(), discovered);
 
                 let preserved_idx = prev_selected_uri
                     .as_deref()
@@ -869,16 +886,11 @@ impl ImprintWindow {
 
         let uri = discovered.uri.clone();
         let fallback = discovered.fallback_uri.clone();
-        let (tx, rx) = mpsc::channel();
-
-        std::thread::spawn(move || {
-            let res = cups::probe_printer(&uri, fallback.as_deref(), 5000);
-            let _ = tx.send(res);
-        });
-
         let this = Rc::clone(self);
-        glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
-            Ok(result) => {
+
+        bg::spawn_once(
+            move || cups::probe_printer(&uri, fallback.as_deref(), 5000),
+            move |result| {
                 let is_current = this.probe_generation.get() == generation;
                 if is_current {
                     *this.probing_uri.borrow_mut() = None;
@@ -919,17 +931,8 @@ impl ImprintWindow {
                         }
                     }
                 }
-                glib::ControlFlow::Break
-            }
-            Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                if this.probe_generation.get() == generation {
-                    *this.probing_uri.borrow_mut() = None;
-                    this.reprobe_button.set_sensitive(true);
-                }
-                glib::ControlFlow::Break
-            }
-        });
+            },
+        );
     }
 
     fn render_details(self: &Rc<Self>, discovered: &DiscoveredPrinter, details: &PrinterDetails) {
@@ -1337,22 +1340,19 @@ impl ImprintWindow {
         self.show_toast(sending_toast);
 
         let dry_run = crate::test_page::is_env_dry_run();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let res = crate::test_page::print_test_page(
-                &active_uri,
-                fallback_uri.as_deref(),
-                Some(&details),
-                &printer_name,
-                dry_run,
-                None,
-            );
-            let _ = tx.send(res);
-        });
-
         let this = Rc::clone(self);
-        glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
-            Ok(result) => {
+        bg::spawn_once(
+            move || {
+                crate::test_page::print_test_page(
+                    &active_uri,
+                    fallback_uri.as_deref(),
+                    Some(&details),
+                    &printer_name,
+                    dry_run,
+                    None,
+                )
+            },
+            move |result| {
                 this.finish_test_print();
                 match result {
                     Ok(res) => {
@@ -1388,14 +1388,8 @@ impl ImprintWindow {
                         err_dialog.present(Some(&this.window));
                     }
                 }
-                glib::ControlFlow::Break
-            }
-            Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                this.finish_test_print();
-                glib::ControlFlow::Break
-            }
-        });
+            },
+        );
     }
 
     fn finish_test_print(&self) {
@@ -1489,21 +1483,18 @@ impl ImprintWindow {
         *self.identifying.borrow_mut() = true;
         self.sync_printer_actions();
 
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let res = cups::identify_printer(
-                &active_uri,
-                fallback_uri.as_deref(),
-                5000,
-                action.as_deref(),
-                Some("Imprint"),
-            );
-            let _ = tx.send(res);
-        });
-
         let this = Rc::clone(self);
-        glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
-            Ok(result) => {
+        bg::spawn_once(
+            move || {
+                cups::identify_printer(
+                    &active_uri,
+                    fallback_uri.as_deref(),
+                    5000,
+                    action.as_deref(),
+                    Some("Imprint"),
+                )
+            },
+            move |result| {
                 *this.identifying.borrow_mut() = false;
                 this.sync_printer_actions();
                 match result {
@@ -1526,15 +1517,8 @@ impl ImprintWindow {
                         err_dialog.present(Some(&this.window));
                     }
                 }
-                glib::ControlFlow::Break
-            }
-            Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                *this.identifying.borrow_mut() = false;
-                this.sync_printer_actions();
-                glib::ControlFlow::Break
-            }
-        });
+            },
+        );
     }
 
     fn export_selected_diagnostics(self: &Rc<Self>) {
@@ -1693,14 +1677,8 @@ impl ImprintWindow {
             entry_clone.set_sensitive(false);
             spinner_clone.set_visible(true);
 
-            let (tx, rx) = mpsc::channel();
             let uri_bg = uri.clone();
             let fallback_bg = fallback.clone();
-            std::thread::spawn(move || {
-                let res = cups::probe_printer(&uri_bg, fallback_bg.as_deref(), 5000);
-                let _ = tx.send(res);
-            });
-
             let this_inner = Rc::clone(&this);
             let dialog_w = dialog_weak.clone();
             let err_c = err_clone.clone();
@@ -1709,60 +1687,61 @@ impl ImprintWindow {
             let entry_c = entry_clone.clone();
             let host_c = host.clone();
 
-            glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
-                Ok(Ok(details)) => {
-                    let display_name = details
-                        .make_and_model
-                        .clone()
-                        .or_else(|| details.name.clone())
-                        .unwrap_or_else(|| host_c.clone());
-                    let is_ipps = details.active_uri.starts_with("ipps://");
-                    let discovered = DiscoveredPrinter {
-                        name: display_name,
-                        uri: details.active_uri.clone(),
-                        fallback_uri: fallback.clone(),
-                        host: host_c.clone(),
-                        port: 631,
-                        resource: "/ipp/print".to_string(),
-                        make_and_model: details.make_and_model.clone(),
-                        uuid: details.uuid.clone(),
-                        location: details.location.clone(),
-                        admin_url: details.supply_info_uri.clone(),
-                        pdl: details.document_formats.clone(),
-                        supports_color: details
-                            .color_modes
-                            .as_deref()
-                            .is_some_and(|c| c.contains("color")),
-                        supports_duplex: details
-                            .sides_supported
-                            .as_deref()
-                            .is_some_and(|s| s.contains("two-sided")),
-                        is_ipps,
-                        is_manual: true,
-                    };
+            bg::spawn_once(
+                move || cups::probe_printer(&uri_bg, fallback_bg.as_deref(), 5000),
+                move |result| match result {
+                    Ok(details) => {
+                        let display_name = details
+                            .make_and_model
+                            .clone()
+                            .or_else(|| details.name.clone())
+                            .unwrap_or_else(|| host_c.clone());
+                        let is_ipps = details.active_uri.starts_with("ipps://");
+                        let (parsed_host, parsed_port, parsed_resource) =
+                            cups::parse_ipp_uri_parts(&details.active_uri);
+                        let host = if parsed_host.is_empty() {
+                            host_c.clone()
+                        } else {
+                            parsed_host
+                        };
+                        let discovered = DiscoveredPrinter {
+                            name: display_name,
+                            uri: details.active_uri.clone(),
+                            fallback_uri: fallback.clone(),
+                            host,
+                            port: parsed_port,
+                            resource: parsed_resource,
+                            make_and_model: details.make_and_model.clone(),
+                            uuid: details.uuid.clone(),
+                            location: details.location.clone(),
+                            admin_url: details.supply_info_uri.clone(),
+                            pdl: details.document_formats.clone(),
+                            supports_color: details
+                                .color_modes
+                                .as_deref()
+                                .is_some_and(|c| c.contains("color")),
+                            supports_duplex: details
+                                .sides_supported
+                                .as_deref()
+                                .is_some_and(|s| s.contains("two-sided")),
+                            is_ipps,
+                            is_manual: true,
+                        };
 
-                    this_inner.add_or_select_manual_printer(discovered, details);
-                    if let Some(d) = dialog_w.upgrade() {
-                        d.close();
+                        this_inner.add_or_select_manual_printer(discovered, details);
+                        if let Some(d) = dialog_w.upgrade() {
+                            d.close();
+                        }
                     }
-                    glib::ControlFlow::Break
-                }
-                Ok(Err(e)) => {
-                    spin_c.set_visible(false);
-                    btn_c.set_sensitive(true);
-                    entry_c.set_sensitive(true);
-                    err_c.set_label(&e.message);
-                    err_c.set_visible(true);
-                    glib::ControlFlow::Break
-                }
-                Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    spin_c.set_visible(false);
-                    btn_c.set_sensitive(true);
-                    entry_c.set_sensitive(true);
-                    glib::ControlFlow::Break
-                }
-            });
+                    Err(e) => {
+                        spin_c.set_visible(false);
+                        btn_c.set_sensitive(true);
+                        entry_c.set_sensitive(true);
+                        err_c.set_label(&e.message);
+                        err_c.set_visible(true);
+                    }
+                },
+            );
         });
 
         let trigger_btn = Rc::clone(&trigger_connect);
@@ -2361,5 +2340,33 @@ mod tests {
             menu_actions(&more_menu),
             vec!["win.test-print", "win.export-diagnostics"]
         );
+    }
+
+    #[test]
+    fn test_merge_discovered_preserves_cache_and_multi_queue_same_host() {
+        let mut q1 = mock_entry("Queue 1", "ipp://192.168.1.50:631/ipp/q1", false, None);
+        q1.discovered.host = "192.168.1.50".to_string();
+        q1.discovered.port = 631;
+        q1.discovered.resource = "/ipp/q1".to_string();
+        q1.details = Some(mock_details(true, Some("flash")));
+
+        let mut manual_q2 = mock_entry("Queue 2", "ipp://192.168.1.50:631/ipp/q2", true, None);
+        manual_q2.discovered.host = "192.168.1.50".to_string();
+        manual_q2.discovered.port = 631;
+        manual_q2.discovered.resource = "/ipp/q2".to_string();
+
+        let mut manual_port = mock_entry("Port 8631", "ipp://192.168.1.50:8631/ipp/q1", true, None);
+        manual_port.discovered.host = "192.168.1.50".to_string();
+        manual_port.discovered.port = 8631;
+        manual_port.discovered.resource = "/ipp/q1".to_string();
+
+        let mut refreshed_q1 = q1.discovered.clone();
+        refreshed_q1.name = "Queue 1 Refreshed".to_string();
+
+        let merged = merge_discovered_printers(&[q1, manual_q2, manual_port], vec![refreshed_q1]);
+        assert_eq!(merged.len(), 3, "distinct queues/ports on same host must be kept");
+        assert!(merged[0].details.is_some(), "cached PrinterDetails must be preserved");
+        assert_eq!(merged[1].discovered.resource, "/ipp/q2");
+        assert_eq!(merged[2].discovered.port, 8631);
     }
 }

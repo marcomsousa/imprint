@@ -2,6 +2,8 @@ use std::ffi::{CStr, CString};
 use std::fmt;
 use std::os::raw::{c_char, c_double, c_int, c_uint};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 const IMPRINT_PDF_ERR_ENCRYPTED: c_int = -2;
 
@@ -32,10 +34,39 @@ impl From<PdfOpenError> for CupsError {
 }
 
 use crate::cups::{
-    self, CupsError, PageOrientation, PageScaling, PrintJobOptions, PrintJobResult,
+    self, CupsError, LiveRasterJob, PageOrientation, PageScaling, PrintJobOptions, PrintJobResult,
     PrinterDetails, RasterConfig, RasterStream,
 };
 use crate::test_page::{self, RenderedPage};
+
+#[derive(Debug, Clone)]
+pub enum PdfPrintError {
+    Canceled,
+    Cups(CupsError),
+}
+
+impl fmt::Display for PdfPrintError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Canceled => write!(f, "Print job canceled"),
+            Self::Cups(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for PdfPrintError {}
+
+impl From<CupsError> for PdfPrintError {
+    fn from(value: CupsError) -> Self {
+        Self::Cups(value)
+    }
+}
+
+impl From<PdfOpenError> for PdfPrintError {
+    fn from(value: PdfOpenError) -> Self {
+        Self::Cups(value.into())
+    }
+}
 
 enum ImprintPdfDoc {}
 
@@ -372,35 +403,100 @@ pub struct PdfPrintSummary {
     pub result: PrintJobResult,
 }
 
+/// Converts 0-based selected page indices into sorted, merged 1-based inclusive IPP `page-ranges`.
+pub fn compress_page_ranges(selected_pages: &[usize]) -> Vec<(i32, i32)> {
+    let mut sorted: Vec<i32> = selected_pages
+        .iter()
+        .filter_map(|&idx| i32::try_from(idx.saturating_add(1)).ok())
+        .collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+
+    let mut ranges: Vec<(i32, i32)> = Vec::new();
+    for p in sorted {
+        if let Some(last) = ranges.last_mut()
+            && p == last.1 + 1
+        {
+            last.1 = p;
+        } else {
+            ranges.push((p, p));
+        }
+    }
+    ranges
+}
+
+fn blank_white_xrgb_page(width: u32, height: u32) -> (Vec<u8>, i32) {
+    let stride = (width as usize).saturating_mul(4);
+    let data = vec![0xffu8; stride.saturating_mul(height as usize)];
+    (data, stride as i32)
+}
+
+fn direct_pdf_options(
+    opts: &PrintJobOptions,
+    selected_pages: &[usize],
+    total_doc_pages: usize,
+) -> PrintJobOptions {
+    let mut out = opts.clone();
+    out.orientation_requested = match opts.orientation {
+        PageOrientation::Auto => None,
+        PageOrientation::Portrait => Some(3),
+        PageOrientation::Landscape => Some(4),
+    };
+    out.print_scaling = Some(
+        match opts.scaling {
+            PageScaling::FitToPage => "fit",
+            PageScaling::ActualSize => "none",
+            PageScaling::FillPage => "fill",
+        }
+        .to_string(),
+    );
+    let range_spec = opts.page_range.trim();
+    let is_subset = selected_pages.len() != total_doc_pages
+        || (!range_spec.is_empty() && !range_spec.eq_ignore_ascii_case("all"));
+    if is_subset {
+        out.page_ranges = compress_page_ranges(selected_pages);
+    } else {
+        out.page_ranges.clear();
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn print_pdf<F>(
+pub fn print_pdf_document(
     uri: &str,
     fallback_uri: Option<&str>,
     details: Option<&PrinterDetails>,
-    pdf_path: &Path,
-    password: Option<&str>,
+    doc: &Arc<Mutex<PdfDocument>>,
+    pdf_path: Option<&Path>,
+    job_name: &str,
+    is_encrypted: bool,
     opts: &PrintJobOptions,
     dry_run: bool,
     save_preview_png: Option<&Path>,
-    on_progress: F,
-) -> Result<PdfPrintSummary, CupsError>
-where
-    F: Fn(usize, usize),
-{
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(usize, usize),
+) -> Result<PdfPrintSummary, PdfPrintError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(PdfPrintError::Canceled);
+    }
+
     let effective_dry_run = dry_run || test_page::is_env_dry_run();
-    let doc = PdfDocument::open_with_password(pdf_path, password)?;
-    let selected_pages = parse_page_range(&opts.page_range, doc.page_count())?;
+    let total_doc_pages = {
+        let guard = doc.lock().map_err(|_| CupsError {
+            message: "PDF document lock poisoned".to_string(),
+        })?;
+        guard.page_count()
+    };
+    let selected_pages = parse_page_range(&opts.page_range, total_doc_pages)?;
     let pages_per_copy = selected_pages.len();
 
-    let job_name = pdf_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Imprint PDF Job");
-
-    let raster_res = cups::query_raster_config_with_options(uri, fallback_uri, 10_000, Some(opts));
+    let raster_res = match details {
+        Some(d) => cups::build_raster_config_from_details(d, Some(opts)),
+        None => cups::query_raster_config_with_options(uri, fallback_uri, 10_000, Some(opts)),
+    };
     let copies_requested = opts.copies.max(1);
     let printer_copies_max = details.map_or(99, |d| d.copies_max.max(1));
+    let total_sheets = opts.sheet_count(pages_per_copy);
 
     match raster_res {
         Ok(cfg) => {
@@ -410,8 +506,14 @@ where
             } else {
                 1
             };
-            let total_raster_pages = pages_per_copy * loop_copies;
-            let total_sheets = pages_per_copy * (copies_requested as usize);
+            let pad_odd_duplex_copy =
+                emulate_copies && opts.is_duplex() && (pages_per_copy % 2 == 1);
+            let blank_pages = if pad_odd_duplex_copy {
+                loop_copies.saturating_sub(1)
+            } else {
+                0
+            };
+            let total_raster_pages = pages_per_copy * loop_copies + blank_pages;
 
             let mut submit_opts = opts.clone();
             if emulate_copies {
@@ -421,40 +523,64 @@ where
             let total_u32 = u32::try_from(total_raster_pages).map_err(|_| CupsError {
                 message: "Total page count exceeds u32 range".to_string(),
             })?;
-            let mut stream = RasterStream::new(&cfg, Some(&submit_opts), total_u32)?;
             let grayscale = !cfg.is_color || opts.is_monochrome();
 
-            let mut step = 0usize;
-            for copy_idx in 0..loop_copies {
-                for &page_idx in &selected_pages {
-                    step += 1;
-                    on_progress(step, total_raster_pages);
-
-                    let rendered = doc.render_page(
-                        page_idx,
-                        cfg.pixel_width,
-                        cfg.pixel_height,
-                        cfg.xdpi as f64,
-                        cfg.ydpi as f64,
-                        opts.orientation,
-                        opts.scaling,
-                        true,
-                        grayscale,
-                    )?;
-                    if copy_idx == 0 && step == 1 && let Some(png_path) = save_preview_png {
-                        rendered.save_png(png_path)?;
-                    }
-                    stream.write_page(
-                        &rendered.data,
-                        rendered.stride,
-                        rendered.width,
-                        rendered.height,
-                    )?;
-                }
-            }
-
-            let payload = stream.finish()?;
             if effective_dry_run {
+                let mut stream = RasterStream::new(&cfg, Some(&submit_opts), total_u32)?;
+                let mut blank_buf: Option<(Vec<u8>, i32)> = None;
+                let mut step = 0usize;
+
+                for copy_idx in 0..loop_copies {
+                    for &page_idx in &selected_pages {
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err(PdfPrintError::Canceled);
+                        }
+                        step += 1;
+                        on_progress(step, total_raster_pages);
+
+                        let rendered = {
+                            let guard = doc.lock().map_err(|_| CupsError {
+                                message: "PDF document lock poisoned".to_string(),
+                            })?;
+                            guard.render_page(
+                                page_idx,
+                                cfg.pixel_width,
+                                cfg.pixel_height,
+                                cfg.xdpi as f64,
+                                cfg.ydpi as f64,
+                                opts.orientation,
+                                opts.scaling,
+                                true,
+                                grayscale,
+                            )?
+                        };
+                        if copy_idx == 0 && step == 1 && let Some(png_path) = save_preview_png {
+                            rendered.save_png(png_path)?;
+                        }
+                        stream.write_page(
+                            &rendered.data,
+                            rendered.stride,
+                            rendered.width,
+                            rendered.height,
+                        )?;
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err(PdfPrintError::Canceled);
+                        }
+                    }
+
+                    if pad_odd_duplex_copy && copy_idx + 1 < loop_copies {
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err(PdfPrintError::Canceled);
+                        }
+                        step += 1;
+                        on_progress(step, total_raster_pages);
+                        let (data, stride) = blank_buf
+                            .get_or_insert_with(|| blank_white_xrgb_page(cfg.pixel_width, cfg.pixel_height));
+                        stream.write_page(data, *stride, cfg.pixel_width, cfg.pixel_height)?;
+                    }
+                }
+
+                let payload = stream.finish()?;
                 let expected_magic: &[u8] = if cfg.document_format == "image/urf" {
                     b"UNIRAST\0"
                 } else {
@@ -466,7 +592,8 @@ where
                             "Encoded {} PDF payload is missing expected magic header",
                             cfg.document_format
                         ),
-                    });
+                    }
+                    .into());
                 }
                 return Ok(PdfPrintSummary {
                     pages_printed: pages_per_copy,
@@ -481,18 +608,80 @@ where
                 });
             }
 
-            let res = cups::submit_document(
+            let mut live_job = LiveRasterJob::new(
                 uri,
                 fallback_uri,
                 60_000,
                 job_name,
-                &cfg.document_format,
-                cfg.supports_create_job,
-                Some(&submit_opts),
                 &cfg,
-                &payload,
+                Some(&submit_opts),
+                total_u32,
             )?;
+            let mut blank_buf: Option<(Vec<u8>, i32)> = None;
+            let mut step = 0usize;
 
+            for copy_idx in 0..loop_copies {
+                for &page_idx in &selected_pages {
+                    if cancel.load(Ordering::Relaxed) {
+                        live_job.cancel();
+                        return Err(PdfPrintError::Canceled);
+                    }
+                    step += 1;
+
+                    let rendered = {
+                        let guard = doc.lock().map_err(|_| CupsError {
+                            message: "PDF document lock poisoned".to_string(),
+                        })?;
+                        guard.render_page(
+                            page_idx,
+                            cfg.pixel_width,
+                            cfg.pixel_height,
+                            cfg.xdpi as f64,
+                            cfg.ydpi as f64,
+                            opts.orientation,
+                            opts.scaling,
+                            true,
+                            grayscale,
+                        )?
+                    };
+                    if cancel.load(Ordering::Relaxed) {
+                        live_job.cancel();
+                        return Err(PdfPrintError::Canceled);
+                    }
+                    if copy_idx == 0 && step == 1 && let Some(png_path) = save_preview_png {
+                        rendered.save_png(png_path)?;
+                    }
+                    live_job.write_page(
+                        &rendered.data,
+                        rendered.stride,
+                        rendered.width,
+                        rendered.height,
+                    )?;
+                    on_progress(step, total_raster_pages);
+                    if cancel.load(Ordering::Relaxed) {
+                        live_job.cancel();
+                        return Err(PdfPrintError::Canceled);
+                    }
+                }
+
+                if pad_odd_duplex_copy && copy_idx + 1 < loop_copies {
+                    if cancel.load(Ordering::Relaxed) {
+                        live_job.cancel();
+                        return Err(PdfPrintError::Canceled);
+                    }
+                    step += 1;
+                    let (data, stride) = blank_buf
+                        .get_or_insert_with(|| blank_white_xrgb_page(cfg.pixel_width, cfg.pixel_height));
+                    live_job.write_page(data, *stride, cfg.pixel_width, cfg.pixel_height)?;
+                    on_progress(step, total_raster_pages);
+                    if cancel.load(Ordering::Relaxed) {
+                        live_job.cancel();
+                        return Err(PdfPrintError::Canceled);
+                    }
+                }
+            }
+
+            let res = live_job.finish()?;
             Ok(PdfPrintSummary {
                 pages_printed: pages_per_copy,
                 total_sheets,
@@ -500,27 +689,33 @@ where
             })
         }
         Err(raster_err) => {
-            if password.is_some() {
+            if is_encrypted {
                 return Err(CupsError {
                     message: format!(
                         "Password-protected PDFs require raster printing (image/pwg-raster or image/urf); raster setup failed: {}",
                         raster_err.message
                     ),
-                });
+                }
+                .into());
             }
             let can_direct_pdf = details.is_some_and(PrinterDetails::supports_pdf_direct);
-            if !can_direct_pdf {
-                return Err(raster_err);
-            }
+            let Some(path) = pdf_path.filter(|_| can_direct_pdf) else {
+                return Err(raster_err.into());
+            };
             if let Some(png_path) = save_preview_png
                 && let Some(&first_page) = selected_pages.first()
             {
-                let preview = doc.render_preview_page(first_page, 21000, 29700, 1200, opts)?;
+                let preview = {
+                    let guard = doc.lock().map_err(|_| CupsError {
+                        message: "PDF document lock poisoned".to_string(),
+                    })?;
+                    guard.render_preview_page(first_page, 21000, 29700, 1200, opts)?
+                };
                 preview.save_png(png_path)?;
             }
 
-            let pdf_bytes = std::fs::read(pdf_path).map_err(|e| CupsError {
-                message: format!("Failed reading PDF {}: {e}", pdf_path.display()),
+            let pdf_bytes = std::fs::read(path).map_err(|e| CupsError {
+                message: format!("Failed reading PDF {}: {e}", path.display()),
             })?;
             let supports_cj = details.is_none_or(|d| d.supports_create_job);
             let dummy_cfg = RasterConfig {
@@ -540,7 +735,6 @@ where
                 is_color: !opts.is_monochrome(),
                 supports_create_job: supports_cj,
             };
-            let total_sheets = pages_per_copy * (copies_requested as usize);
 
             if effective_dry_run {
                 return Ok(PdfPrintSummary {
@@ -556,7 +750,11 @@ where
                 });
             }
 
+            let pdf_opts = direct_pdf_options(opts, &selected_pages, total_doc_pages);
             on_progress(1, 1);
+            if cancel.load(Ordering::Relaxed) {
+                return Err(PdfPrintError::Canceled);
+            }
             let res = cups::submit_document(
                 uri,
                 fallback_uri,
@@ -564,7 +762,7 @@ where
                 job_name,
                 "application/pdf",
                 supports_cj,
-                Some(opts),
+                Some(&pdf_opts),
                 &dummy_cfg,
                 &pdf_bytes,
             )?;
@@ -576,6 +774,50 @@ where
             })
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn print_pdf<F>(
+    uri: &str,
+    fallback_uri: Option<&str>,
+    details: Option<&PrinterDetails>,
+    pdf_path: &Path,
+    password: Option<&str>,
+    opts: &PrintJobOptions,
+    dry_run: bool,
+    save_preview_png: Option<&Path>,
+    mut on_progress: F,
+) -> Result<PdfPrintSummary, CupsError>
+where
+    F: FnMut(usize, usize),
+{
+    let doc = Arc::new(Mutex::new(PdfDocument::open_with_password(pdf_path, password)?));
+    let job_name = pdf_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Imprint PDF Job");
+    let cancel = AtomicBool::new(false);
+    print_pdf_document(
+        uri,
+        fallback_uri,
+        details,
+        &doc,
+        Some(pdf_path),
+        job_name,
+        password.is_some(),
+        opts,
+        dry_run,
+        save_preview_png,
+        &cancel,
+        &mut on_progress,
+    )
+    .map_err(|err| match err {
+        PdfPrintError::Canceled => CupsError {
+            message: "Print job canceled".to_string(),
+        },
+        PdfPrintError::Cups(e) => e,
+    })
 }
 
 #[cfg(test)]
@@ -954,5 +1196,12 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn test_compress_page_ranges() {
+        assert_eq!(compress_page_ranges(&[0, 1, 2, 4, 6, 7]), vec![(1, 3), (5, 5), (7, 8)]);
+        assert_eq!(compress_page_ranges(&[4, 2, 3, 2, 0]), vec![(1, 1), (3, 5)]);
+        assert_eq!(compress_page_ranges(&[]), Vec::<(i32, i32)>::new());
     }
 }

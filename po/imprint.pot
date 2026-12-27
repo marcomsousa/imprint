@@ -626,3 +626,17 @@ msgstr ""
 
 msgid "Could Not Export Diagnostics"
 msgstr ""
+
+msgid "Toggle print options"
+msgstr ""
+
+msgid "Canceling print job…"
+msgstr ""
+
+msgid "Print job canceled."
+msgstr ""
+
+msgid "{count} sheet"
+msgid_plural "{count} sheets"
+msgstr[0] ""
+msgstr[1] ""

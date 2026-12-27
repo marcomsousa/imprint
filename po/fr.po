@@ -626,3 +626,17 @@ msgstr "Diagnostic enregistré (détails sensibles masqués)."
 
 msgid "Could Not Export Diagnostics"
 msgstr "Impossible d’exporter le diagnostic"
+
+msgid "Toggle print options"
+msgstr "Afficher ou masquer les options d’impression"
+
+msgid "Canceling print job…"
+msgstr "Annulation de la tâche d’impression…"
+
+msgid "Print job canceled."
+msgstr "Tâche d’impression annulée."
+
+msgid "{count} sheet"
+msgid_plural "{count} sheets"
+msgstr[0] "{count} feuille"
+msgstr[1] "{count} feuilles"

@@ -928,6 +928,42 @@ static http_t *connect_uri_mdns_aware(
     return http;
 }
 
+static http_t *connect_uri_with_fallback(
+    const char *uri,
+    const char *fallback_uri,
+    int timeout_ms,
+    char *host_out,
+    size_t host_len,
+    int *port_out,
+    char *resource_out,
+    size_t resource_len,
+    char *connect_uri_out,
+    size_t connect_uri_len,
+    const char **active_uri_out,
+    char *err_buf,
+    size_t err_buf_len
+) {
+    const char *active_uri = uri;
+    http_t *http = connect_uri_mdns_aware(
+        uri, timeout_ms, host_out, host_len, port_out, resource_out, resource_len, connect_uri_out, connect_uri_len
+    );
+    if (!http && fallback_uri && fallback_uri[0]) {
+        active_uri = fallback_uri;
+        http = connect_uri_mdns_aware(
+            fallback_uri, timeout_ms, host_out, host_len, port_out, resource_out, resource_len, connect_uri_out, connect_uri_len
+        );
+    }
+    if (!http) {
+        const char *cerr = cupsGetErrorString();
+        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : "Unable to connect to printer via IPP");
+        return NULL;
+    }
+    if (active_uri_out) {
+        *active_uri_out = active_uri;
+    }
+    return http;
+}
+
 int imprint_probe_printer(
     const char *uri,
     const char *fallback_uri,
@@ -951,19 +987,22 @@ int imprint_probe_printer(
     char connect_uri[1024];
     const char *active_uri = uri;
 
-    http_t *http = connect_uri_mdns_aware(
-        uri, timeout_ms, host, sizeof(host), &port, resource, sizeof(resource), connect_uri, sizeof(connect_uri)
+    http_t *http = connect_uri_with_fallback(
+        uri,
+        fallback_uri,
+        timeout_ms,
+        host,
+        sizeof(host),
+        &port,
+        resource,
+        sizeof(resource),
+        connect_uri,
+        sizeof(connect_uri),
+        &active_uri,
+        err_buf,
+        err_buf_len
     );
-    if (!http && fallback_uri && fallback_uri[0]) {
-        active_uri = fallback_uri;
-        http = connect_uri_mdns_aware(
-            fallback_uri, timeout_ms, host, sizeof(host), &port, resource, sizeof(resource), connect_uri, sizeof(connect_uri)
-        );
-    }
-
     if (!http) {
-        const char *cerr = cupsGetErrorString();
-        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : "Unable to connect to printer via IPP");
         return -1;
     }
 
@@ -1434,19 +1473,22 @@ static bool connect_and_get_attrs(
     int port = 631;
     const char *active_uri = uri;
 
-    http_t *http = connect_uri_mdns_aware(
-        uri, timeout_ms, host, sizeof(host), &port, resource_out, resource_len, connect_uri_out, connect_uri_len
+    http_t *http = connect_uri_with_fallback(
+        uri,
+        fallback_uri,
+        timeout_ms,
+        host,
+        sizeof(host),
+        &port,
+        resource_out,
+        resource_len,
+        connect_uri_out,
+        connect_uri_len,
+        &active_uri,
+        err_buf,
+        err_buf_len
     );
-    if (!http && fallback_uri && fallback_uri[0]) {
-        active_uri = fallback_uri;
-        http = connect_uri_mdns_aware(
-            fallback_uri, timeout_ms, host, sizeof(host), &port, resource_out, resource_len, connect_uri_out, connect_uri_len
-        );
-    }
-
     if (!http) {
-        const char *cerr = cupsGetErrorString();
-        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : "Unable to connect to printer via IPP");
         return false;
     }
 
@@ -1676,6 +1718,82 @@ int imprint_query_raster_config(
     return imprint_query_raster_config_with_options(
         uri, fallback_uri, timeout_ms, NULL, out, err_buf, err_buf_len
     );
+}
+
+int imprint_build_raster_config(
+    const char *active_uri,
+    const char *document_format,
+    const char *raster_type,
+    const char *media_name,
+    int dpi,
+    int is_color,
+    const char *media_type,
+    const char *sides,
+    int quality,
+    int supports_create_job,
+    ImprintRasterConfig *out,
+    char *err_buf,
+    size_t err_buf_len
+) {
+    if (!document_format || !document_format[0] || !raster_type || !raster_type[0] || !out) {
+        set_err(err_buf, err_buf_len, "Invalid arguments to build raster config");
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+
+    const char *mname = (media_name && media_name[0]) ? media_name : "iso_a4_210x297mm";
+    const pwg_media_t *pwg = pwgMediaForPWG(mname);
+    if (!pwg || !pwg->pwg || pwg->width <= 0 || pwg->length <= 0) {
+        pwg = pwgMediaForPWG("iso_a4_210x297mm");
+    }
+    if (!pwg || !pwg->pwg || pwg->width <= 0 || pwg->length <= 0) {
+        set_err(err_buf, err_buf_len, "Failed to resolve PWG media dimensions");
+        return -1;
+    }
+
+    int res_dpi = dpi > 0 ? dpi : 300;
+    cups_media_t media;
+    memset(&media, 0, sizeof(media));
+    snprintf(media.media, sizeof(media.media), "%s", pwg->pwg);
+    media.width = pwg->width;
+    media.length = pwg->length;
+
+    const char *mtype = (media_type && media_type[0]) ? media_type : NULL;
+    const char *sides_val = (sides && sides[0]) ? sides : "one-sided";
+    int q = normalize_quality(quality);
+
+    cups_page_header_t header;
+    if (!cupsRasterInitHeader(
+            &header,
+            &media,
+            mtype,
+            (ipp_quality_t)q,
+            NULL,
+            IPP_ORIENT_PORTRAIT,
+            sides_val,
+            raster_type,
+            res_dpi,
+            res_dpi,
+            NULL
+        )) {
+        const char *rerr = cupsRasterGetErrorString();
+        set_err(err_buf, err_buf_len, (rerr && rerr[0]) ? rerr : "Failed to initialize CUPS raster header");
+        return -1;
+    }
+
+    out->active_uri = xstrdup(active_uri ? active_uri : "");
+    out->document_format = xstrdup(document_format);
+    out->raster_type = xstrdup(raster_type);
+    out->media_name = xstrdup(pwg->pwg);
+    out->media_width_mm100 = pwg->width;
+    out->media_length_mm100 = pwg->length;
+    out->xdpi = res_dpi;
+    out->ydpi = res_dpi;
+    out->pixel_width = header.cupsWidth;
+    out->pixel_height = header.cupsHeight;
+    out->is_color = is_color ? 1 : 0;
+    out->supports_create_job = supports_create_job ? 1 : 0;
+    return 0;
 }
 
 void imprint_free_raster_config(ImprintRasterConfig *cfg) {
@@ -2073,7 +2191,8 @@ static ipp_t *send_ipp_with_doc(
 static void add_job_template_attrs(
     ipp_t *req,
     const ImprintRasterConfig *cfg,
-    const ImprintPrintOptions *opts
+    const ImprintPrintOptions *opts,
+    bool is_direct_pdf
 ) {
     const char *media_name = (opts && opts->media_name && opts->media_name[0])
         ? opts->media_name
@@ -2117,6 +2236,317 @@ static void add_job_template_attrs(
     if (opts && opts->copies > 1) {
         ippAddInteger(req, IPP_TAG_JOB, IPP_TAG_INTEGER, "copies", opts->copies);
     }
+
+    if (is_direct_pdf && opts) {
+        if (opts->orientation_requested >= 3 && opts->orientation_requested <= 6) {
+            ippAddInteger(
+                req, IPP_TAG_JOB, IPP_TAG_ENUM, "orientation-requested", opts->orientation_requested
+            );
+        }
+        if (opts->print_scaling && opts->print_scaling[0]) {
+            ippAddString(
+                req, IPP_TAG_JOB, IPP_TAG_KEYWORD, "print-scaling", NULL, opts->print_scaling
+            );
+        }
+        if (opts->num_page_ranges > 0 && opts->page_range_lowers && opts->page_range_uppers) {
+            ippAddRanges(
+                req,
+                IPP_TAG_JOB,
+                "page-ranges",
+                (size_t)opts->num_page_ranges,
+                opts->page_range_lowers,
+                opts->page_range_uppers
+            );
+        }
+    }
+}
+
+struct ImprintLiveRasterJob {
+    http_t *http;
+    cups_raster_t *ras;
+    cups_page_header_t header;
+    uint8_t *line_buf;
+    char resource[512];
+    char active_uri[1024];
+    char document_format[128];
+    size_t bytes_sent;
+    bool write_failed;
+};
+
+static ssize_t live_raster_write_cb(void *ctx, unsigned char *buffer, size_t length) {
+    ImprintLiveRasterJob *job = (ImprintLiveRasterJob *)ctx;
+    if (!job || !job->http || job->write_failed) {
+        return -1;
+    }
+    if (length == 0) {
+        return 0;
+    }
+    http_status_t st = cupsWriteRequestData(job->http, (const char *)buffer, length);
+    if (st != HTTP_STATUS_CONTINUE) {
+        job->write_failed = true;
+        return -1;
+    }
+    job->bytes_sent += length;
+    return (ssize_t)length;
+}
+
+int imprint_live_raster_job_new(
+    const char *uri,
+    const char *fallback_uri,
+    int timeout_ms,
+    const char *job_name,
+    const ImprintRasterConfig *cfg,
+    const ImprintPrintOptions *opts,
+    unsigned int total_pages,
+    ImprintLiveRasterJob **out,
+    char *err_buf,
+    size_t err_buf_len
+) {
+    if (!uri || !uri[0] || !cfg || !cfg->document_format || !cfg->raster_type ||
+        !cfg->media_name || !out || total_pages == 0) {
+        set_err(err_buf, err_buf_len, "Invalid arguments to start streaming raster job");
+        return -1;
+    }
+    *out = NULL;
+    if (timeout_ms <= 0) {
+        timeout_ms = 60000;
+    }
+    if (!job_name || !job_name[0]) {
+        job_name = "Imprint Document";
+    }
+
+    cups_raster_mode_t mode;
+    if (strcmp(cfg->document_format, "image/urf") == 0) {
+        mode = CUPS_RASTER_WRITE_APPLE;
+    } else if (strcmp(cfg->document_format, "image/pwg-raster") == 0) {
+        mode = CUPS_RASTER_WRITE_PWG;
+    } else {
+        set_err(err_buf, err_buf_len, "Unsupported raster document format");
+        return -1;
+    }
+
+    ImprintLiveRasterJob *job = calloc(1, sizeof(ImprintLiveRasterJob));
+    if (!job) {
+        set_err(err_buf, err_buf_len, "Out of memory allocating streaming raster job");
+        return -1;
+    }
+
+    if (init_raster_header(cfg, opts, total_pages, &job->header, err_buf, err_buf_len) != 0) {
+        free(job);
+        return -1;
+    }
+
+    job->line_buf = malloc(job->header.cupsBytesPerLine);
+    if (!job->line_buf) {
+        set_err(err_buf, err_buf_len, "Out of memory allocating raster scanline buffer");
+        free(job);
+        return -1;
+    }
+
+    char host[256];
+    int port = 631;
+    char connect_uri[1024];
+    const char *active_uri = uri;
+
+    job->http = connect_uri_with_fallback(
+        uri,
+        fallback_uri,
+        timeout_ms,
+        host,
+        sizeof(host),
+        &port,
+        job->resource,
+        sizeof(job->resource),
+        connect_uri,
+        sizeof(connect_uri),
+        &active_uri,
+        err_buf,
+        err_buf_len
+    );
+    if (!job->http) {
+        free(job->line_buf);
+        free(job);
+        return -1;
+    }
+
+    snprintf(job->active_uri, sizeof(job->active_uri), "%s", active_uri);
+    snprintf(job->document_format, sizeof(job->document_format), "%s", cfg->document_format);
+
+    const char *user = cupsGetUser();
+    if (!user || !user[0]) {
+        user = "imprint";
+    }
+
+    ipp_t *req = ippNewRequest(IPP_OP_PRINT_JOB);
+    ippAddString(req, IPP_TAG_OPERATION, IPP_TAG_URI, "printer-uri", NULL, connect_uri);
+    ippAddString(req, IPP_TAG_OPERATION, IPP_TAG_NAME, "requesting-user-name", NULL, user);
+    ippAddString(req, IPP_TAG_OPERATION, IPP_TAG_NAME, "job-name", NULL, job_name);
+    ippAddString(req, IPP_TAG_OPERATION, IPP_TAG_MIMETYPE, "document-format", NULL, cfg->document_format);
+    add_job_template_attrs(req, cfg, opts, false);
+
+    http_status_t st = cupsSendRequest(job->http, req, job->resource, (size_t)CUPS_LENGTH_VARIABLE);
+    ippDelete(req);
+
+    if (st != HTTP_STATUS_CONTINUE) {
+        ipp_t *resp = NULL;
+        if (st <= HTTP_STATUS_CONTINUE || st == HTTP_STATUS_OK) {
+            resp = cupsGetResponse(job->http, job->resource);
+        }
+        if (resp) {
+            ipp_status_t ist = ippGetStatusCode(resp);
+            const char *cerr = cupsGetErrorString();
+            set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : ippErrorString(ist));
+            ippDelete(resp);
+        } else {
+            const char *cerr = cupsGetErrorString();
+            if (cerr && cerr[0]) {
+                set_err(err_buf, err_buf_len, cerr);
+            } else {
+                char msg[128];
+                snprintf(msg, sizeof(msg), "IPP streaming request failed (HTTP %d)", (int)st);
+                set_err(err_buf, err_buf_len, msg);
+            }
+        }
+        httpClose(job->http);
+        free(job->line_buf);
+        free(job);
+        return -1;
+    }
+
+    job->ras = cupsRasterOpenIO(live_raster_write_cb, job, mode);
+    if (!job->ras) {
+        const char *rerr = cupsRasterGetErrorString();
+        set_err(err_buf, err_buf_len, (rerr && rerr[0]) ? rerr : "Failed to open streaming raster writer");
+        httpClose(job->http);
+        free(job->line_buf);
+        free(job);
+        return -1;
+    }
+
+    *out = job;
+    return 0;
+}
+
+int imprint_live_raster_job_write_page(
+    ImprintLiveRasterJob *job,
+    const uint8_t *cairo_xrgb_data,
+    int stride,
+    unsigned int width,
+    unsigned int height,
+    char *err_buf,
+    size_t err_buf_len
+) {
+    if (!job || !job->ras || !job->http || !cairo_xrgb_data) {
+        set_err(err_buf, err_buf_len, "Invalid arguments to write streaming raster page");
+        return -1;
+    }
+    int rc = write_raster_page_pixels(
+        job->ras,
+        &job->header,
+        job->line_buf,
+        cairo_xrgb_data,
+        stride,
+        width,
+        height,
+        err_buf,
+        err_buf_len
+    );
+    if (rc != 0 && job->write_failed) {
+        const char *cerr = cupsGetErrorString();
+        if (cerr && cerr[0]) {
+            set_err(err_buf, err_buf_len, cerr);
+        }
+    }
+    return rc;
+}
+
+int imprint_live_raster_job_finish(
+    ImprintLiveRasterJob *job,
+    ImprintPrintResult *out,
+    char *err_buf,
+    size_t err_buf_len
+) {
+    if (!job || !out) {
+        set_err(err_buf, err_buf_len, "Invalid arguments to finish streaming raster job");
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+
+    if (job->ras) {
+        cupsRasterClose(job->ras);
+        job->ras = NULL;
+    }
+    free(job->line_buf);
+    job->line_buf = NULL;
+
+    if (job->write_failed) {
+        const char *cerr = cupsGetErrorString();
+        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : "Failed streaming raster data to printer");
+        if (job->http) {
+            httpClose(job->http);
+        }
+        free(job);
+        return -1;
+    }
+
+    ipp_t *resp = cupsGetResponse(job->http, job->resource);
+    http_status_t hst = httpGetStatus(job->http);
+    if (httpGetState(job->http) != HTTP_STATE_WAITING) {
+        httpFlush(job->http);
+    }
+
+    if (!resp) {
+        const char *cerr = cupsGetErrorString();
+        if (cerr && cerr[0]) {
+            set_err(err_buf, err_buf_len, cerr);
+        } else {
+            char msg[128];
+            snprintf(msg, sizeof(msg), "IPP streaming job response failed (HTTP %d)", (int)hst);
+            set_err(err_buf, err_buf_len, msg);
+        }
+        httpClose(job->http);
+        free(job);
+        return -1;
+    }
+
+    ipp_status_t ist = ippGetStatusCode(resp);
+    if (ist > IPP_STATUS_OK_EVENTS_COMPLETE) {
+        const char *cerr = cupsGetErrorString();
+        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : ippErrorString(ist));
+        ippDelete(resp);
+        httpClose(job->http);
+        free(job);
+        return -1;
+    }
+
+    ipp_attribute_t *jid_attr = ippFindAttribute(resp, "job-id", IPP_TAG_INTEGER);
+    out->job_id = jid_attr ? ippGetInteger(jid_attr, 0) : 0;
+    out->bytes_sent = job->bytes_sent;
+    out->active_uri = xstrdup(job->active_uri);
+    out->document_format = xstrdup(job->document_format);
+
+    ippDelete(resp);
+    httpClose(job->http);
+    free(job);
+    return 0;
+}
+
+void imprint_live_raster_job_cancel(ImprintLiveRasterJob *job) {
+    if (!job) {
+        return;
+    }
+    /* Mark failed first so cupsRasterClose() does not flush partial bytes to the socket. */
+    job->write_failed = true;
+    if (job->ras) {
+        cupsRasterClose(job->ras);
+        job->ras = NULL;
+    }
+    if (job->http) {
+        httpClose(job->http);
+        job->http = NULL;
+    }
+    free(job->line_buf);
+    free(job);
 }
 
 int imprint_submit_document(
@@ -2152,19 +2582,22 @@ int imprint_submit_document(
     char connect_uri[1024];
     const char *active_uri = uri;
 
-    http_t *http = connect_uri_mdns_aware(
-        uri, timeout_ms, host, sizeof(host), &port, resource, sizeof(resource), connect_uri, sizeof(connect_uri)
+    http_t *http = connect_uri_with_fallback(
+        uri,
+        fallback_uri,
+        timeout_ms,
+        host,
+        sizeof(host),
+        &port,
+        resource,
+        sizeof(resource),
+        connect_uri,
+        sizeof(connect_uri),
+        &active_uri,
+        err_buf,
+        err_buf_len
     );
-    if (!http && fallback_uri && fallback_uri[0]) {
-        active_uri = fallback_uri;
-        http = connect_uri_mdns_aware(
-            fallback_uri, timeout_ms, host, sizeof(host), &port, resource, sizeof(resource), connect_uri, sizeof(connect_uri)
-        );
-    }
-
     if (!http) {
-        const char *cerr = cupsGetErrorString();
-        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : "Unable to connect to printer via IPP");
         return -1;
     }
 
@@ -2175,13 +2608,14 @@ int imprint_submit_document(
 
     int job_id = 0;
     bool use_print_job = !supports_create_job;
+    bool is_direct_pdf = (strcmp(document_format, "application/pdf") == 0);
 
     if (!use_print_job) {
         ipp_t *cj_req = ippNewRequest(IPP_OP_CREATE_JOB);
         ippAddString(cj_req, IPP_TAG_OPERATION, IPP_TAG_URI, "printer-uri", NULL, connect_uri);
         ippAddString(cj_req, IPP_TAG_OPERATION, IPP_TAG_NAME, "requesting-user-name", NULL, user);
         ippAddString(cj_req, IPP_TAG_OPERATION, IPP_TAG_NAME, "job-name", NULL, job_name);
-        add_job_template_attrs(cj_req, cfg, opts);
+        add_job_template_attrs(cj_req, cfg, opts, is_direct_pdf);
 
         ipp_t *cj_resp = cupsDoRequest(http, cj_req, resource);
         if (!cj_resp) {
@@ -2244,7 +2678,7 @@ int imprint_submit_document(
         ippAddString(pj_req, IPP_TAG_OPERATION, IPP_TAG_NAME, "requesting-user-name", NULL, user);
         ippAddString(pj_req, IPP_TAG_OPERATION, IPP_TAG_NAME, "job-name", NULL, job_name);
         ippAddString(pj_req, IPP_TAG_OPERATION, IPP_TAG_MIMETYPE, "document-format", NULL, document_format);
-        add_job_template_attrs(pj_req, cfg, opts);
+        add_job_template_attrs(pj_req, cfg, opts, is_direct_pdf);
 
         ipp_t *pj_resp = send_ipp_with_doc(http, pj_req, resource, doc_data, doc_len, err_buf, err_buf_len);
         if (!pj_resp) {
@@ -2352,18 +2786,22 @@ int imprint_identify_printer(
     char resource[512];
     char connect_uri[1024];
 
-    http_t *http = connect_uri_mdns_aware(
-        uri, timeout_ms, host, sizeof(host), &port, resource, sizeof(resource), connect_uri, sizeof(connect_uri)
+    http_t *http = connect_uri_with_fallback(
+        uri,
+        fallback_uri,
+        timeout_ms,
+        host,
+        sizeof(host),
+        &port,
+        resource,
+        sizeof(resource),
+        connect_uri,
+        sizeof(connect_uri),
+        NULL,
+        err_buf,
+        err_buf_len
     );
-    if (!http && fallback_uri && fallback_uri[0]) {
-        http = connect_uri_mdns_aware(
-            fallback_uri, timeout_ms, host, sizeof(host), &port, resource, sizeof(resource), connect_uri, sizeof(connect_uri)
-        );
-    }
-
     if (!http) {
-        const char *cerr = cupsGetErrorString();
-        set_err(err_buf, err_buf_len, (cerr && cerr[0]) ? cerr : "Unable to connect to printer via IPP");
         return -1;
     }
 

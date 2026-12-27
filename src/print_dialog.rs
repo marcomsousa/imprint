@@ -1,19 +1,21 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adw::prelude::*;
 use gtk4::{self as gtk, gdk, glib};
 use libadwaita as adw;
 
+use crate::bg;
 use crate::cups::{
-    self, CupsError, DiscoveredPrinter, MediaChoice, PageOrientation, PageScaling,
-    PrintJobOptions, PrinterDetails,
+    self, DiscoveredPrinter, MediaChoice, PageOrientation, PageScaling, PrintJobOptions,
+    PrinterDetails,
 };
 use crate::i18n::{ntr_fmt, tr, tr_fmt};
-use crate::pdf::{self, PdfDocument, PdfOpenError, PdfPrintSummary};
+use crate::pdf::{self, PdfDocument, PdfOpenError, PdfPrintError};
 
 #[derive(Clone)]
 pub struct PrintablePrinter {
@@ -29,7 +31,7 @@ enum ZoomState {
 
 struct PrintDialogState {
     pdf_path: PathBuf,
-    pdf_password: Option<String>,
+    is_encrypted: bool,
     doc: Arc<Mutex<PdfDocument>>,
     total_pdf_pages: usize,
     printers: Vec<PrintablePrinter>,
@@ -39,7 +41,10 @@ struct PrintDialogState {
     preview_pos: Cell<usize>,
     zoom: Cell<ZoomState>,
     render_gen: Cell<u64>,
+    rendered_key: Cell<(usize, i32)>,
+    zoom_debounce_id: RefCell<Option<glib::SourceId>>,
     printing: Cell<bool>,
+    cancel_flag: RefCell<Option<Arc<AtomicBool>>>,
     rebuilding_options: Cell<bool>,
     drag_start_h: Cell<f64>,
     drag_start_v: Cell<f64>,
@@ -89,7 +94,7 @@ pub fn show_print_dialog(
             parent,
             toast_overlay,
             pdf_path,
-            None,
+            false,
             doc,
             printers,
             initial_printer_idx,
@@ -219,6 +224,7 @@ fn show_password_dialog(
 
         match PdfDocument::open_with_password(&pdf_path, Some(&pw)) {
             Ok(doc) => {
+                drop(pw);
                 if let Some(d) = dialog_w.upgrade() {
                     d.close();
                 }
@@ -226,7 +232,7 @@ fn show_password_dialog(
                     &parent_c,
                     &toast_c,
                     pdf_path.clone(),
-                    Some(pw),
+                    true,
                     doc,
                     printers.clone(),
                     initial_printer_idx,
@@ -262,7 +268,7 @@ fn present_print_dialog(
     parent: &adw::ApplicationWindow,
     toast_overlay: &adw::ToastOverlay,
     pdf_path: PathBuf,
-    pdf_password: Option<String>,
+    is_encrypted: bool,
     doc: PdfDocument,
     printers: Vec<PrintablePrinter>,
     initial_printer_idx: usize,
@@ -288,6 +294,8 @@ fn present_print_dialog(
 
     let dialog = adw::Dialog::builder()
         .title(&display_title)
+        .width_request(360)
+        .height_request(294)
         .content_width(1020)
         .content_height(680)
         .build();
@@ -315,8 +323,15 @@ fn present_print_dialog(
         ))
         .css_classes(["suggested-action"])
         .build();
+    let sidebar_toggle = gtk::ToggleButton::builder()
+        .icon_name("sidebar-show-right-symbolic")
+        .tooltip_text(tr("Toggle print options"))
+        .visible(false)
+        .active(true)
+        .build();
     header.pack_start(&cancel_btn);
     header.pack_end(&print_btn);
+    header.pack_end(&sidebar_toggle);
 
     // Left Pane: Live Preview
     let picture = gtk::Picture::builder()
@@ -474,22 +489,32 @@ fn present_print_dialog(
     let right_scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
-        .width_request(340)
         .child(&options_container)
         .build();
 
-    let paned = gtk::Paned::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .wide_handle(true)
-        .start_child(&left_pane)
-        .end_child(&right_scroll)
-        .resize_start_child(true)
-        .shrink_start_child(false)
-        .resize_end_child(false)
-        .shrink_end_child(false)
-        .position(610)
+    let split_view = adw::OverlaySplitView::builder()
+        .sidebar_position(gtk::PackType::End)
+        .min_sidebar_width(300.0)
+        .max_sidebar_width(360.0)
+        .show_sidebar(true)
+        .content(&left_pane)
+        .sidebar(&right_scroll)
         .vexpand(true)
         .build();
+    sidebar_toggle
+        .bind_property("active", &split_view, "show-sidebar")
+        .bidirectional()
+        .sync_create()
+        .build();
+
+    let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        720.0,
+        adw::LengthUnit::Sp,
+    ));
+    breakpoint.add_setter(&split_view, "collapsed", Some(&true.to_value()));
+    breakpoint.add_setter(&sidebar_toggle, "visible", Some(&true.to_value()));
+    dialog.add_breakpoint(breakpoint);
 
     let progress_bar = gtk::ProgressBar::builder()
         .hexpand(true)
@@ -514,7 +539,7 @@ fn present_print_dialog(
         .orientation(gtk::Orientation::Vertical)
         .vexpand(true)
         .build();
-    body_box.append(&paned);
+    body_box.append(&split_view);
     body_box.append(&progress_box);
 
     let toolbar = adw::ToolbarView::new();
@@ -524,7 +549,7 @@ fn present_print_dialog(
 
     let state = Rc::new(PrintDialogState {
         pdf_path,
-        pdf_password,
+        is_encrypted,
         doc,
         total_pdf_pages,
         printers,
@@ -534,7 +559,10 @@ fn present_print_dialog(
         preview_pos: Cell::new(0),
         zoom: Cell::new(ZoomState::Fit),
         render_gen: Cell::new(0),
+        rendered_key: Cell::new((usize::MAX, 0)),
+        zoom_debounce_id: RefCell::new(None),
         printing: Cell::new(false),
+        cancel_flag: RefCell::new(None),
         rebuilding_options: Cell::new(false),
         drag_start_h: Cell::new(0.0),
         drag_start_v: Cell::new(0.0),
@@ -581,8 +609,16 @@ fn present_print_dialog(
 fn wire_dialog_controls(state: &Rc<PrintDialogState>) {
     let st = Rc::clone(state);
     state.cancel_btn.connect_clicked(move |_| {
-        if !st.printing.get() {
-            st.dialog.close();
+        request_cancel_or_close(&st);
+    });
+
+    let st = Rc::clone(state);
+    state.dialog.connect_closed(move |_| {
+        if let Some(src) = st.zoom_debounce_id.borrow_mut().take() {
+            src.remove();
+        }
+        if let Some(flag) = st.cancel_flag.borrow().as_ref() {
+            flag.store(true, Ordering::Relaxed);
         }
     });
 
@@ -616,9 +652,7 @@ fn wire_dialog_controls(state: &Rc<PrintDialogState>) {
     key_ctrl.connect_key_pressed(move |_, key, _, mods| {
         let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
         if key == gdk::Key::Escape {
-            if !st.printing.get() {
-                st.dialog.close();
-            }
+            request_cancel_or_close(&st);
             return glib::Propagation::Stop;
         }
         if ctrl && matches!(key, gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add) {
@@ -1220,7 +1254,7 @@ fn update_nav_and_summary(state: &Rc<PrintDialogState>) {
         .map(cups::friendly_option_ui_label)
         .unwrap_or_else(|| cups::friendly_option_ui_label("auto"));
 
-    state.summary_label.set_label(&tr_fmt(
+    let base_summary = tr_fmt(
         "{path} · {dpi} dpi · {media} · {color}",
         &[
             ("path", &path_label),
@@ -1228,7 +1262,21 @@ fn update_nav_and_summary(state: &Rc<PrintDialogState>) {
             ("media", &media_label),
             ("color", &color_label),
         ],
-    ));
+    );
+    let summary_text = if opts.is_duplex() && count > 0 {
+        let physical_sheets = opts.sheet_count(count);
+        let sheets_str = physical_sheets.to_string();
+        let sheets_label = ntr_fmt(
+            "{count} sheet",
+            "{count} sheets",
+            physical_sheets as u64,
+            &[("count", &sheets_str)],
+        );
+        format!("{base_summary} · {sheets_label}")
+    } else {
+        base_summary
+    };
+    state.summary_label.set_label(&summary_text);
 }
 
 fn apply_zoom(state: &Rc<PrintDialogState>) {
@@ -1283,6 +1331,40 @@ fn apply_zoom(state: &Rc<PrintDialogState>) {
     }
 }
 
+fn target_preview_dim_px(state: &PrintDialogState) -> i32 {
+    let scale = state.picture.scale_factor().max(1) as f64;
+    let zoom_factor = match state.zoom.get() {
+        ZoomState::Fit => 1.0,
+        ZoomState::Scale(f) => f,
+    };
+    ((1280.0 * scale * zoom_factor).round() as i32).clamp(1280, 2560)
+}
+
+fn schedule_zoom_rerender(state: &Rc<PrintDialogState>) {
+    if let Some(prev) = state.zoom_debounce_id.borrow_mut().take() {
+        prev.remove();
+    }
+    let selected = state.selected_pages.borrow();
+    if selected.is_empty() {
+        return;
+    }
+    let pos = state.preview_pos.get().min(selected.len() - 1);
+    let page_index = selected[pos];
+    drop(selected);
+
+    let desired_dim = target_preview_dim_px(state);
+    if state.rendered_key.get() == (page_index, desired_dim) {
+        return;
+    }
+
+    let st = Rc::clone(state);
+    let src_id = glib::timeout_add_local_once(Duration::from_millis(120), move || {
+        *st.zoom_debounce_id.borrow_mut() = None;
+        schedule_preview_render(&st);
+    });
+    *state.zoom_debounce_id.borrow_mut() = Some(src_id);
+}
+
 fn schedule_preview_render(state: &Rc<PrintDialogState>) {
     let selected = state.selected_pages.borrow();
     if selected.is_empty() {
@@ -1292,6 +1374,7 @@ fn schedule_preview_render(state: &Rc<PrintDialogState>) {
     let page_index = selected[pos];
     drop(selected);
 
+    let max_dim_px = target_preview_dim_px(state);
     let generation = state.render_gen.get().wrapping_add(1);
     state.render_gen.set(generation);
     state.preview_spinner.set_visible(true);
@@ -1299,52 +1382,49 @@ fn schedule_preview_render(state: &Rc<PrintDialogState>) {
     let doc = Arc::clone(&state.doc);
     let opts = state.options.borrow().clone();
     let (sheet_w, sheet_h, _) = active_sheet_dimensions(state);
-
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let res = {
-            let guard = doc.lock().unwrap();
-            guard.render_preview_page(page_index, sheet_w, sheet_h, 1280, &opts)
-        };
-        let _ = tx.send(res);
-    });
-
     let st = Rc::clone(state);
-    glib::timeout_add_local(Duration::from_millis(20), move || match rx.try_recv() {
-        Ok(result) => {
+
+    bg::spawn_once(
+        move || {
+            let guard = doc.lock().unwrap();
+            guard.render_preview_page(page_index, sheet_w, sheet_h, max_dim_px as u32, &opts)
+        },
+        move |result| {
             if st.render_gen.get() != generation {
-                return glib::ControlFlow::Break;
+                return;
             }
             st.preview_spinner.set_visible(false);
             if let Ok(page) = result {
+                st.rendered_key.set((page_index, max_dim_px));
                 let texture = page.to_texture();
                 st.picture.set_paintable(Some(&texture));
                 apply_zoom(&st);
             }
-            glib::ControlFlow::Break
-        }
-        Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-        Err(mpsc::TryRecvError::Disconnected) => {
-            if st.render_gen.get() == generation {
-                st.preview_spinner.set_visible(false);
-            }
-            glib::ControlFlow::Break
-        }
-    });
+        },
+    );
 }
 
-enum PrintMsg {
-    Progress(usize, usize),
-    Done(Result<PdfPrintSummary, CupsError>),
+fn request_cancel_or_close(state: &Rc<PrintDialogState>) {
+    if !state.printing.get() {
+        state.dialog.close();
+        return;
+    }
+    if let Some(flag) = state.cancel_flag.borrow().as_ref() {
+        flag.store(true, Ordering::Relaxed);
+        state.cancel_btn.set_sensitive(false);
+        state.progress_label.set_label(&tr("Canceling print job…"));
+    }
 }
 
 fn start_pdf_print(state: &Rc<PrintDialogState>) {
     if state.printing.get() || state.selected_pages.borrow().is_empty() {
         return;
     }
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    *state.cancel_flag.borrow_mut() = Some(Arc::clone(&cancel_flag));
     state.printing.set(true);
     state.print_btn.set_sensitive(false);
-    state.cancel_btn.set_sensitive(false);
+    state.cancel_btn.set_sensitive(true);
     state.options_container.set_sensitive(false);
     state.print_btn.set_label(&tr("Printing…"));
     state.progress_bar.set_fraction(0.0);
@@ -1362,8 +1442,9 @@ fn start_pdf_print(state: &Rc<PrintDialogState>) {
     let uri = printer.details.active_uri.clone();
     let fallback = printer.discovered.fallback_uri.clone();
     let details = printer.details.clone();
+    let doc = Arc::clone(&state.doc);
     let pdf_path = state.pdf_path.clone();
-    let pdf_password = state.pdf_password.clone();
+    let is_encrypted = state.is_encrypted;
     let opts = state.options.borrow().clone();
     let dry_run = crate::test_page::is_env_dry_run();
     let file_name = pdf_path
@@ -1371,102 +1452,107 @@ fn start_pdf_print(state: &Rc<PrintDialogState>) {
         .and_then(|s| s.to_str())
         .unwrap_or("PDF")
         .to_string();
+    let job_name = file_name.clone();
 
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let tx_prog = tx.clone();
-        let res = pdf::print_pdf(
-            &uri,
-            fallback.as_deref(),
-            Some(&details),
-            &pdf_path,
-            pdf_password.as_deref(),
-            &opts,
-            dry_run,
-            None,
-            move |step, total| {
-                let _ = tx_prog.send(PrintMsg::Progress(step, total));
-            },
-        );
-        let _ = tx.send(PrintMsg::Done(res));
-    });
-
-    let st = Rc::clone(state);
-    glib::timeout_add_local(Duration::from_millis(30), move || {
-        loop {
-            match rx.try_recv() {
-                Ok(PrintMsg::Progress(step, total)) => {
-                    let frac = if total > 0 {
-                        (step as f64 / total as f64).clamp(0.0, 1.0)
+    let st_prog = Rc::clone(state);
+    let st_done = Rc::clone(state);
+    bg::spawn_stream(
+        move |sender| {
+            pdf::print_pdf_document(
+                &uri,
+                fallback.as_deref(),
+                Some(&details),
+                &doc,
+                Some(&pdf_path),
+                &job_name,
+                is_encrypted,
+                &opts,
+                dry_run,
+                None,
+                &cancel_flag,
+                &mut |step, total| {
+                    sender.send((step, total));
+                },
+            )
+        },
+        move |(step, total)| {
+            if st_prog
+                .cancel_flag
+                .borrow()
+                .as_ref()
+                .is_some_and(|f| f.load(Ordering::Relaxed))
+            {
+                return;
+            }
+            let frac = if total > 0 {
+                (step as f64 / total as f64).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            st_prog.progress_bar.set_fraction(frac);
+            st_prog.progress_label.set_label(&tr_fmt(
+                "Rendering page {step} of {total}…",
+                &[("step", &step.to_string()), ("total", &total.to_string())],
+            ));
+        },
+        move |result| {
+            st_done.printing.set(false);
+            *st_done.cancel_flag.borrow_mut() = None;
+            match result {
+                Ok(summary) => {
+                    let sheets_str = summary.total_sheets.to_string();
+                    let msg = if dry_run {
+                        ntr_fmt(
+                            "Dry-run OK for \"{file}\" ({count} page · {format} · no job sent)",
+                            "Dry-run OK for \"{file}\" ({count} pages · {format} · no job sent)",
+                            summary.total_sheets as u64,
+                            &[
+                                ("file", &file_name),
+                                ("count", &sheets_str),
+                                ("format", &summary.result.document_format),
+                            ],
+                        )
                     } else {
-                        0.0
+                        let job_str = summary.result.job_id.to_string();
+                        let dpi_str = summary.result.raster_config.xdpi.to_string();
+                        ntr_fmt(
+                            "Sent \"{file}\" to {printer} (Job #{job} · {count} page · {format} {dpi} dpi)",
+                            "Sent \"{file}\" to {printer} (Job #{job} · {count} pages · {format} {dpi} dpi)",
+                            summary.total_sheets as u64,
+                            &[
+                                ("file", &file_name),
+                                ("printer", &printer_name),
+                                ("job", &job_str),
+                                ("count", &sheets_str),
+                                ("format", &summary.result.document_format),
+                                ("dpi", &dpi_str),
+                            ],
+                        )
                     };
-                    st.progress_bar.set_fraction(frac);
-                    st.progress_label.set_label(&tr_fmt(
-                        "Rendering page {step} of {total}…",
-                        &[("step", &step.to_string()), ("total", &total.to_string())],
-                    ));
+                    st_done.dialog.close();
+                    let toast = adw::Toast::new(&msg);
+                    toast.set_timeout(6);
+                    st_done.toast_overlay.add_toast(toast);
                 }
-                Ok(PrintMsg::Done(result)) => {
-                    st.printing.set(false);
-                    match result {
-                        Ok(summary) => {
-                            let sheets_str = summary.total_sheets.to_string();
-                            let msg = if dry_run {
-                                ntr_fmt(
-                                    "Dry-run OK for \"{file}\" ({count} page · {format} · no job sent)",
-                                    "Dry-run OK for \"{file}\" ({count} pages · {format} · no job sent)",
-                                    summary.total_sheets as u64,
-                                    &[
-                                        ("file", &file_name),
-                                        ("count", &sheets_str),
-                                        ("format", &summary.result.document_format),
-                                    ],
-                                )
-                            } else {
-                                let job_str = summary.result.job_id.to_string();
-                                let dpi_str = summary.result.raster_config.xdpi.to_string();
-                                ntr_fmt(
-                                    "Sent \"{file}\" to {printer} (Job #{job} · {count} page · {format} {dpi} dpi)",
-                                    "Sent \"{file}\" to {printer} (Job #{job} · {count} pages · {format} {dpi} dpi)",
-                                    summary.total_sheets as u64,
-                                    &[
-                                        ("file", &file_name),
-                                        ("printer", &printer_name),
-                                        ("job", &job_str),
-                                        ("count", &sheets_str),
-                                        ("format", &summary.result.document_format),
-                                        ("dpi", &dpi_str),
-                                    ],
-                                )
-                            };
-                            st.dialog.close();
-                            let toast = adw::Toast::new(&msg);
-                            toast.set_timeout(6);
-                            st.toast_overlay.add_toast(toast);
-                        }
-                        Err(err) => {
-                            st.progress_box.set_visible(false);
-                            st.cancel_btn.set_sensitive(true);
-                            st.options_container.set_sensitive(true);
-                            update_nav_and_summary(&st);
-                            show_error_dialog(&st.parent_window, &tr("PDF Print Failed"), &err.message);
-                        }
-                    }
-                    return glib::ControlFlow::Break;
+                Err(PdfPrintError::Canceled) => {
+                    st_done.progress_box.set_visible(false);
+                    st_done.cancel_btn.set_sensitive(true);
+                    st_done.options_container.set_sensitive(true);
+                    update_nav_and_summary(&st_done);
+                    let toast = adw::Toast::new(&tr("Print job canceled."));
+                    toast.set_timeout(4);
+                    st_done.toast_overlay.add_toast(toast);
                 }
-                Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    st.printing.set(false);
-                    st.progress_box.set_visible(false);
-                    st.cancel_btn.set_sensitive(true);
-                    st.options_container.set_sensitive(true);
-                    update_nav_and_summary(&st);
-                    return glib::ControlFlow::Break;
+                Err(PdfPrintError::Cups(err)) => {
+                    st_done.progress_box.set_visible(false);
+                    st_done.cancel_btn.set_sensitive(true);
+                    st_done.options_container.set_sensitive(true);
+                    update_nav_and_summary(&st_done);
+                    show_error_dialog(&st_done.parent_window, &tr("PDF Print Failed"), &err.message);
                 }
             }
-        }
-    });
+        },
+    );
 }
 
 fn show_error_dialog(parent: &adw::ApplicationWindow, heading: &str, body: &str) {
@@ -1512,16 +1598,19 @@ fn go_next_page(state: &Rc<PrintDialogState>) {
 fn zoom_reset(state: &Rc<PrintDialogState>) {
     state.zoom.set(ZoomState::Fit);
     apply_zoom(state);
+    schedule_zoom_rerender(state);
 }
 
 fn zoom_in(state: &Rc<PrintDialogState>) {
     state.zoom.set(next_zoom_in(state.zoom.get()));
     apply_zoom(state);
+    schedule_zoom_rerender(state);
 }
 
 fn zoom_out(state: &Rc<PrintDialogState>) {
     state.zoom.set(next_zoom_out(state.zoom.get()));
     apply_zoom(state);
+    schedule_zoom_rerender(state);
 }
 
 fn next_zoom_in(current: ZoomState) -> ZoomState {

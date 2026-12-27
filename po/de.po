@@ -626,3 +626,17 @@ msgstr "Diagnose gespeichert (sensible Details geschwärzt)."
 
 msgid "Could Not Export Diagnostics"
 msgstr "Diagnose konnte nicht exportiert werden"
+
+msgid "Toggle print options"
+msgstr "Druckoptionen ein- oder ausblenden"
+
+msgid "Canceling print job…"
+msgstr "Druckauftrag wird abgebrochen…"
+
+msgid "Print job canceled."
+msgstr "Druckauftrag abgebrochen."
+
+msgid "{count} sheet"
+msgid_plural "{count} sheets"
+msgstr[0] "{count} Blatt"
+msgstr[1] "{count} Blätter"

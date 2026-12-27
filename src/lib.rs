@@ -1,3 +1,4 @@
+pub(crate) mod bg;
 pub mod cups;
 pub mod diagnostics;
 pub mod i18n;

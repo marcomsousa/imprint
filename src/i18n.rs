@@ -277,7 +277,7 @@ mod tests {
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
             .map(str::to_string)
             .collect();
-        assert_eq!(linguas, vec!["es", "pt", "fr", "de"]);
+        assert_eq!(linguas, vec!["es", "pt", "fr", "de", "it"]);
 
         let pot_entries = parse_po(&fs::read_to_string(root.join("imprint.pot")).unwrap());
         let pot_msgs: Vec<PoEntry> = pot_entries
@@ -389,6 +389,15 @@ mod tests {
                 "Drucker identifizieren",
                 "Diagnose exportieren…",
                 "Weboberfläche öffnen",
+            ),
+            (
+                "it",
+                "Printers",
+                "Stampanti",
+                "Stampa (2 pagine)",
+                "Identifica stampante",
+                "Esporta diagnostica…",
+                "Apri interfaccia web",
             ),
         ];
 

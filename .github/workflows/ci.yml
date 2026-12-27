@@ -291,7 +291,7 @@ jobs:
       - name: Install Flatpak build and smoke-test tools
         run: |
           dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
-            flatpak flatpak-builder ostree cups-ipptool avahi dbus-daemon gettext git-core python3
+            flatpak flatpak-builder ostree cups-printerapp avahi dbus-daemon gettext git-core python3
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.flatpak.Builder
 
@@ -333,6 +333,7 @@ jobs:
           flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder repo repo
 
       - name: Install Flatpak and run sandboxed smoke test against ippeveprinter
+        shell: bash
         run: |
           set -euo pipefail
           flatpak install --user -y --noninteractive ./repo io.github.marcomsousa.Imprint
@@ -360,7 +361,8 @@ jobs:
 
           SPOOL="$(mktemp -d)"
           EVE_LOG="$(mktemp)"
-          ippeveprinter -n localhost -p 18631 -d "$SPOOL" -k -2 -s 20,10 \
+          IPPEVEPRINTER="$(PATH="/usr/sbin:/sbin:$PATH" command -v ippeveprinter)"
+          "$IPPEVEPRINTER" -n localhost -p 18631 -d "$SPOOL" -k -2 -s 20,10 \
             -M Imprint -m "Sandbox Smoke" -f image/pwg-raster,image/urf \
             "Imprint Sandbox Smoke" >"$EVE_LOG" 2>&1 &
           EVE_PID=$!

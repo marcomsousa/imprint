@@ -136,6 +136,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.6.0" date="2026-12-27">
+      <description>
+        <p>Added incremental raster streaming with mid-job cancellation, responsive HiDPI Print Preview with physical duplex sheet counts, refreshed wireless and CMYK app icons, Italian translation and localized store metadata (es, pt, fr, de, it), improved duplex/direct-PDF/multi-queue handling, and new CLI flags (--help, --version, --identify, and --json).</p>
+      </description>
+    </release>
     <release version="0.5.2" date="2026-12-23">
       <description>
         <p>Published Imprint on Flathub, promoted Flathub installation in the documentation and release notes while keeping the signed GitHub Pages mirror as a fallback, and pinned AppStream screenshot URLs to immutable commit references.</p>

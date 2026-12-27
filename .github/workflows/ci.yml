@@ -7,8 +7,7 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -18,6 +17,8 @@ jobs:
   test-and-mock-ipp:
     name: Build, Unit Tests, Clippy & Mock IPP
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     container:
       image: fedora:latest
     env:
@@ -97,6 +98,8 @@ jobs:
   test-and-mock-ipp-aarch64:
     name: Build, Unit Tests, Clippy & Mock IPP (aarch64)
     runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
     container:
       image: fedora:latest
     env:
@@ -176,6 +179,8 @@ jobs:
   verify-metadata-and-sources:
     name: Verify Version, Changelog & Cargo Sources
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -210,32 +215,197 @@ jobs:
           assert re.search(rf"^## \[{re.escape(version)}\]", changelog, re.MULTILINE), (
               f"Missing ## [{version}] section in CHANGELOG.md"
           )
-          print(f"Verified version {version} across Cargo.toml, Cargo.lock, MetaInfo, and CHANGELOG.md")
+
+          expected_po_ver = f'"Project-Id-Version: imprint {version}\\n"'
+          pot_text = Path("po/imprint.pot").read_text(encoding="utf-8")
+          assert expected_po_ver in pot_text, f"po/imprint.pot missing {expected_po_ver}"
+          linguas = [
+              tok
+              for line in Path("po/LINGUAS").read_text(encoding="utf-8").splitlines()
+              if not line.strip().startswith("#")
+              for tok in line.split()
+          ]
+          assert linguas, "po/LINGUAS has no languages"
+          for lang in linguas:
+              po_path = Path(f"po/{lang}.po")
+              assert expected_po_ver in po_path.read_text(encoding="utf-8"), (
+                  f"{po_path} missing {expected_po_ver}"
+              )
+          print(f"Verified version {version} across Cargo.toml, Cargo.lock, MetaInfo, CHANGELOG.md, and PO catalogs ({', '.join(linguas)})")
           PY
 
       - name: Validate AppStream MetaInfo and Desktop entry
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends appstream desktop-file-utils
+          sudo apt-get install -y --no-install-recommends appstream desktop-file-utils gettext
           python3 - <<'PY'
           import re
           import xml.etree.ElementTree as ET
           from pathlib import Path
 
-          pattern = re.compile(r"^https://raw\.githubusercontent\.com/marcomsousa/imprint/[^/]+/(.+)$")
+          pattern = re.compile(r"^https://raw\.githubusercontent\.com/marcomsousa/imprint/([^/]+)/(.+)$")
           meta = ET.parse("data/io.github.marcomsousa.Imprint.metainfo.xml").getroot()
+
+          summary_el = meta.find("summary")
+          assert summary_el is not None and summary_el.text, "Missing <summary> in MetaInfo"
+          summary = summary_el.text.strip()
+          assert summary, "Empty <summary> in MetaInfo"
+          assert len(summary) <= 35, f"<summary> exceeds 35 chars ({len(summary)}): {summary!r}"
+          assert not summary.endswith("."), f"<summary> must not end with a period: {summary!r}"
+          print(f"Verified <summary> ({len(summary)} chars): {summary!r}")
+
           imgs = [el.text.strip() for el in meta.findall(".//screenshots/screenshot/image") if el.text]
           assert imgs, "Expected at least one screenshot image in MetaInfo"
           for url in imgs:
+              assert "/main/" not in url and "/master/" not in url, (
+                  f"Screenshot URL must be pinned to a commit SHA or tag, not a branch: {url}"
+              )
               m = pattern.match(url)
               if m:
-                  rel = m.group(1)
+                  rel = m.group(2)
                   assert Path(rel).is_file(), f"Referenced screenshot file missing in repo: {rel}"
-          print(f"Verified {len(imgs)} screenshot reference(s) on disk")
+          print(f"Verified {len(imgs)} pinned screenshot reference(s) on disk")
           PY
+          MO_TMP="$(mktemp)"
+          trap 'rm -f "$MO_TMP"' EXIT
+          while read -r lang; do
+            [ -n "$lang" ] || continue
+            msgfmt --check --strict "po/${lang}.po" -o "$MO_TMP"
+          done < <(grep -v '^[[:space:]]*#' po/LINGUAS | tr ' ' '\n')
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             appstreamcli validate --no-net --pedantic --explain data/io.github.marcomsousa.Imprint.metainfo.xml
           else
             appstreamcli validate --pedantic --explain data/io.github.marcomsousa.Imprint.metainfo.xml
           fi
           desktop-file-validate data/io.github.marcomsousa.Imprint.desktop
+
+  flatpak-build-and-lint:
+    name: Flatpak Build, Lint & Sandbox Smoke Test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    container:
+      image: fedora:latest
+      options: --privileged
+    steps:
+      - name: Install Flatpak build and smoke-test tools
+        run: |
+          dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+            flatpak flatpak-builder ostree cups-printerapp avahi dbus-daemon gettext git-core python3
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint Flatpak manifest and AppStream MetaInfo
+        run: |
+          mkdir -p .flatpak-builder
+          flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder manifest io.github.marcomsousa.Imprint.yml
+          flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder appstream data/io.github.marcomsousa.Imprint.metainfo.xml
+
+      - name: Cache Flatpak builder cache and ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            .flatpak-builder/cache
+            .flatpak-builder/ccache
+          key: flatpak-builder-fedora-${{ hashFiles('io.github.marcomsousa.Imprint.yml', 'build-aux/cargo-sources.json') }}
+          restore-keys: |
+            flatpak-builder-fedora-
+
+      - name: Build Flatpak like Flathub and lint OSTree repo
+        run: |
+          set -euo pipefail
+          flatpak-builder --user --disable-rofiles-fuse --force-clean --ccache \
+            --default-branch=stable --install-deps-from=flathub \
+            --mirror-screenshots-url=https://dl.flathub.org/media \
+            --compose-url-policy=full \
+            --repo=repo builddir io.github.marcomsousa.Imprint.yml
+          if ! ostree refs --repo=repo | grep -qx 'screenshots/x86_64'; then
+            if [ -d builddir/files/share/app-info/media ]; then
+              ostree commit --repo=repo --canonical-permissions \
+                --branch=screenshots/x86_64 builddir/files/share/app-info/media
+            fi
+          fi
+          flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder repo repo
+
+      - name: Install Flatpak and run sandboxed smoke test against ippeveprinter
+        shell: bash
+        run: |
+          set -euo pipefail
+          flatpak install --user -y --noninteractive ./repo io.github.marcomsousa.Imprint
+          flatpak run --user --command=sh io.github.marcomsousa.Imprint -c '
+            set -euo pipefail
+            test -x /app/bin/imprint
+            test -f /app/share/applications/io.github.marcomsousa.Imprint.desktop
+            test -f /app/share/metainfo/io.github.marcomsousa.Imprint.metainfo.xml
+            test -f /app/share/icons/hicolor/scalable/apps/io.github.marcomsousa.Imprint.svg
+            test -f /app/share/icons/hicolor/symbolic/apps/io.github.marcomsousa.Imprint-symbolic.svg
+            ldd /app/bin/imprint | grep -q "/app/lib/libcups3.so.3"
+            ldd /app/bin/imprint | grep -q "/app/lib/libpoppler-glib.so.8"
+          '
+          while read -r lang; do
+            [ -n "$lang" ] || continue
+            flatpak run --user --command=sh io.github.marcomsousa.Imprint \
+              -c "test -f '/app/share/locale/${lang}/LC_MESSAGES/imprint.mo'"
+          done < <(grep -v '^[[:space:]]*#' po/LINGUAS | tr ' ' '\n')
+
+          mkdir -p /run/dbus
+          dbus-uuidgen --ensure
+          dbus-daemon --system --fork
+          avahi-daemon --daemonize --no-rlimits --no-drop-root --no-chroot
+          avahi-daemon -c
+
+          SPOOL="$(mktemp -d)"
+          EVE_LOG="$(mktemp)"
+          IPPEVEPRINTER="$(PATH="/usr/sbin:/sbin:$PATH" command -v ippeveprinter)"
+          "$IPPEVEPRINTER" -n localhost -p 18631 -d "$SPOOL" -k -2 -s 20,10 \
+            -M Imprint -m "Sandbox Smoke" -f image/pwg-raster,image/urf \
+            "Imprint Sandbox Smoke" >"$EVE_LOG" 2>&1 &
+          EVE_PID=$!
+          trap 'kill "$EVE_PID" 2>/dev/null || true; rm -rf "$SPOOL" "$EVE_LOG"' EXIT
+
+          URI="ipp://127.0.0.1:18631/ipp/print"
+          READY=0
+          for _ in $(seq 1 40); do
+            if flatpak run --user io.github.marcomsousa.Imprint --probe "$URI" >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 0.25
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "ippeveprinter failed to become ready:" >&2
+            cat "$EVE_LOG" >&2
+            exit 1
+          fi
+
+          PROBE_OUT="$(flatpak run --user io.github.marcomsousa.Imprint --probe "$URI")"
+          echo "$PROBE_OUT"
+          grep -q "Sandbox Smoke" <<<"$PROBE_OUT"
+          grep -q "image/pwg-raster" <<<"$PROBE_OUT"
+
+          DIAG_OUT="$(flatpak run --user io.github.marcomsousa.Imprint --diagnostics "$URI")"
+          grep -q "redacted_uri:" <<<"$DIAG_OUT"
+          if grep -q "127\.0\.0\.1" <<<"$DIAG_OUT"; then
+            echo "Error: diagnostics output leaked 127.0.0.1" >&2
+            exit 1
+          fi
+
+          TEST_OUT="$(flatpak run --user --env=IMPRINT_DRY_RUN=1 io.github.marcomsousa.Imprint --test-print "$URI" --dry-run)"
+          echo "$TEST_OUT"
+          grep -q "Dry-run OK" <<<"$TEST_OUT"
+
+          PDF_OUT="$(flatpak run --user --env=IMPRINT_DRY_RUN=1 --filesystem="$PWD/tests/fixtures:ro" \
+            io.github.marcomsousa.Imprint --print-pdf "$URI" "$PWD/tests/fixtures/sample-3p.pdf" --dry-run)"
+          echo "$PDF_OUT"
+          grep -q "Dry-run OK" <<<"$PDF_OUT"
+
+          if [ -n "$(find "$SPOOL" -mindepth 1 -print -quit)" ]; then
+            echo "Error: dry-run smoke tests unexpectedly spooled files:" >&2
+            find "$SPOOL" -mindepth 1 -print >&2
+            exit 1
+          fi

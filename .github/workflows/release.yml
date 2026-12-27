@@ -87,9 +87,16 @@ jobs:
       - name: Install Flatpak, flatpak-builder, and GnuPG
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder gnupg
+          sudo apt-get install -y flatpak flatpak-builder gnupg cups-ipp-utils avahi-daemon
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+
+      - name: Lint Flatpak manifest and AppStream MetaInfo
+        run: |
+          mkdir -p .flatpak-builder
+          flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder manifest io.github.marcomsousa.Imprint.yml
+          flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder appstream data/io.github.marcomsousa.Imprint.metainfo.xml
 
       - name: Build GPG-signed Flatpak OSTree repo, pages site, and flatpakref
         env:
@@ -183,9 +190,19 @@ jobs:
       - name: Smoke-test GPG-signed OSTree repo via local HTTP server
         run: |
           set -euo pipefail
+          SPOOL="$(mktemp -d)"
+          EVE_LOG="$(mktemp)"
+          HTTP_PID=""
+          EVE_PID=""
+          cleanup() {
+            [ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null || true
+            [ -n "$EVE_PID" ] && kill "$EVE_PID" 2>/dev/null || true
+            rm -rf "$SPOOL" "$EVE_LOG"
+          }
+          trap cleanup EXIT
+
           python3 -m http.server 18080 --bind 127.0.0.1 --directory pages >/tmp/http.log 2>&1 &
           HTTP_PID=$!
-          trap 'kill "$HTTP_PID" 2>/dev/null || true' EXIT
 
           for _ in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:18080/repo/summary >/dev/null 2>&1; then
@@ -199,9 +216,74 @@ jobs:
 
           flatpak install --user -y --noninteractive /tmp/smoke.flatpakref
           flatpak info --user io.github.marcomsousa.Imprint//stable
-          SMOKE_OUT="$(flatpak run io.github.marcomsousa.Imprint --test-print 2>&1 || true)"
+          SMOKE_OUT="$(flatpak run --user io.github.marcomsousa.Imprint --test-print 2>&1 || true)"
           echo "$SMOKE_OUT"
           grep -q "Usage: imprint --test-print" <<<"$SMOKE_OUT"
+
+          flatpak run --user --command=sh io.github.marcomsousa.Imprint -c '
+            set -euo pipefail
+            test -x /app/bin/imprint
+            test -f /app/share/applications/io.github.marcomsousa.Imprint.desktop
+            test -f /app/share/metainfo/io.github.marcomsousa.Imprint.metainfo.xml
+            test -f /app/share/icons/hicolor/scalable/apps/io.github.marcomsousa.Imprint.svg
+            test -f /app/share/icons/hicolor/symbolic/apps/io.github.marcomsousa.Imprint-symbolic.svg
+            ldd /app/bin/imprint | grep -q "/app/lib/libcups3.so.3"
+            ldd /app/bin/imprint | grep -q "/app/lib/libpoppler-glib.so.8"
+          '
+          while read -r lang; do
+            [ -n "$lang" ] || continue
+            flatpak run --user --command=sh io.github.marcomsousa.Imprint \
+              -c "test -f '/app/share/locale/${lang}/LC_MESSAGES/imprint.mo'"
+          done < <(grep -v '^[[:space:]]*#' po/LINGUAS | tr ' ' '\n')
+
+          sudo systemctl start avahi-daemon || sudo avahi-daemon --daemonize --no-rlimits --no-drop-root --no-chroot
+          IPPEVEPRINTER="$(PATH="/usr/sbin:/sbin:$PATH" command -v ippeveprinter)"
+          "$IPPEVEPRINTER" -n localhost -p 18631 -d "$SPOOL" -k -2 -s 20,10 \
+            -M Imprint -m "Sandbox Smoke" -f image/pwg-raster,image/urf \
+            "Imprint Sandbox Smoke" >"$EVE_LOG" 2>&1 &
+          EVE_PID=$!
+
+          URI="ipp://127.0.0.1:18631/ipp/print"
+          READY=0
+          for _ in $(seq 1 40); do
+            if flatpak run --user io.github.marcomsousa.Imprint --probe "$URI" >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 0.25
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "ippeveprinter failed to become ready:" >&2
+            cat "$EVE_LOG" >&2
+            exit 1
+          fi
+
+          PROBE_OUT="$(flatpak run --user io.github.marcomsousa.Imprint --probe "$URI")"
+          echo "$PROBE_OUT"
+          grep -q "Sandbox Smoke" <<<"$PROBE_OUT"
+          grep -q "image/pwg-raster" <<<"$PROBE_OUT"
+
+          DIAG_OUT="$(flatpak run --user io.github.marcomsousa.Imprint --diagnostics "$URI")"
+          grep -q "redacted_uri:" <<<"$DIAG_OUT"
+          if grep -q "127\.0\.0\.1" <<<"$DIAG_OUT"; then
+            echo "Error: diagnostics output leaked 127.0.0.1" >&2
+            exit 1
+          fi
+
+          TEST_OUT="$(flatpak run --user --env=IMPRINT_DRY_RUN=1 io.github.marcomsousa.Imprint --test-print "$URI" --dry-run)"
+          echo "$TEST_OUT"
+          grep -q "Dry-run OK" <<<"$TEST_OUT"
+
+          PDF_OUT="$(flatpak run --user --env=IMPRINT_DRY_RUN=1 --filesystem="$PWD/tests/fixtures:ro" \
+            io.github.marcomsousa.Imprint --print-pdf "$URI" "$PWD/tests/fixtures/sample-3p.pdf" --dry-run)"
+          echo "$PDF_OUT"
+          grep -q "Dry-run OK" <<<"$PDF_OUT"
+
+          if [ -n "$(find "$SPOOL" -mindepth 1 -print -quit)" ]; then
+            echo "Error: dry-run smoke tests unexpectedly spooled files:" >&2
+            find "$SPOOL" -mindepth 1 -print >&2
+            exit 1
+          fi
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1

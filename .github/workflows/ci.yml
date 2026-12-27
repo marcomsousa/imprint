@@ -302,8 +302,8 @@ jobs:
 
       - name: Lint Flatpak manifest and AppStream MetaInfo
         run: |
-          flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder manifest io.github.marcomsousa.Imprint.yml
-          flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder appstream data/io.github.marcomsousa.Imprint.metainfo.xml
+          flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder manifest io.github.marcomsousa.Imprint.yml
+          flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder appstream data/io.github.marcomsousa.Imprint.metainfo.xml
 
       - name: Cache Flatpak builder cache and ccache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -329,7 +329,7 @@ jobs:
                 --branch=screenshots/x86_64 builddir/files/share/app-info/media
             fi
           fi
-          flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder repo repo
+          flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder repo repo
 
       - name: Install Flatpak and run sandboxed smoke test against ippeveprinter
         run: |

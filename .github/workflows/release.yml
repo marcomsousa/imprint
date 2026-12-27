@@ -94,8 +94,8 @@ jobs:
 
       - name: Lint Flatpak manifest and AppStream MetaInfo
         run: |
-          flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder manifest io.github.marcomsousa.Imprint.yml
-          flatpak run --user --command=flatpak-builder-lint org.flatpak.Builder appstream data/io.github.marcomsousa.Imprint.metainfo.xml
+          flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder manifest io.github.marcomsousa.Imprint.yml
+          flatpak run --user --filesystem="$PWD" --command=flatpak-builder-lint org.flatpak.Builder appstream data/io.github.marcomsousa.Imprint.metainfo.xml
 
       - name: Build GPG-signed Flatpak OSTree repo, pages site, and flatpakref
         env:

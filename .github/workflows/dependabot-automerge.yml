@@ -13,11 +13,176 @@ on:
 permissions: {}
 
 jobs:
+  sync-cargo-sources:
+    name: Sync Cargo Sources for Dependabot PR
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/cargo/')
+    permissions:
+      contents: write
+      pull-requests: read
+      actions: write
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Regenerate cargo-sources.json and re-run CI
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import importlib.util
+          import json
+          import pathlib
+          import subprocess
+          import sys
+          import os
+          import urllib.parse
+
+          repo = os.environ["REPO"]
+          head_sha = os.environ["HEAD_SHA"]
+
+          def gh_api(endpoint: str, method: str = "GET", payload=None):
+              cmd = ["gh", "api", "--method", method, endpoint]
+              input_bytes = None
+              if payload is not None:
+                  cmd.extend(["--input", "-"])
+                  input_bytes = json.dumps(payload).encode("utf-8")
+              out = subprocess.check_output(cmd, input=input_bytes)
+              return json.loads(out.decode("utf-8")) if out.strip() else None
+
+          def fetch_repo_file(path: str, ref: str) -> tuple[bytes, str]:
+              encoded_ref = urllib.parse.quote(ref, safe="")
+              data = gh_api(f"repos/{repo}/contents/{path}?ref={encoded_ref}")
+              sha = data["sha"]
+              encoding = data.get("encoding")
+              content = data.get("content") or ""
+              if encoding == "base64" and content:
+                  return base64.b64decode(content), sha
+              blob = gh_api(f"repos/{repo}/git/blobs/{sha}")
+              return base64.b64decode(blob["content"]), sha
+
+          pulls = gh_api(f"repos/{repo}/pulls?state=open&base=main&per_page=100")
+          matching = [
+              pr
+              for pr in pulls
+              if pr.get("head", {}).get("sha") == head_sha
+              and (pr.get("head", {}).get("repo") or {}).get("full_name") == repo
+              and (pr.get("user") or {}).get("login") == "dependabot[bot]"
+              and pr.get("base", {}).get("ref") == "main"
+              and not pr.get("draft", False)
+              and (pr.get("head", {}).get("ref") or "").startswith("dependabot/cargo/")
+          ]
+
+          if not matching:
+              print(f"No open same-repo Cargo Dependabot PR targeting main matches SHA {head_sha}; skipping.")
+              sys.exit(0)
+
+          if len(matching) != 1:
+              print(f"Expected 1 matching PR for SHA {head_sha}, found {len(matching)}; skipping.")
+              sys.exit(0)
+
+          pr = matching[0]
+          pr_number = str(pr["number"])
+          head_branch = pr["head"]["ref"]
+
+          commits = gh_api(f"repos/{repo}/pulls/{pr_number}/commits")
+          if not commits:
+              print(f"PR #{pr_number} has no commits; skipping.")
+              sys.exit(0)
+
+          for commit in commits:
+              author_login = (commit.get("author") or {}).get("login")
+              committer_login = (commit.get("committer") or {}).get("login")
+              verified = (commit.get("commit", {}).get("verification") or {}).get("verified", False)
+              if author_login != "dependabot[bot]" or committer_login != "web-flow" or not verified:
+                  print(
+                      f"PR #{pr_number} contains commit not verified as dependabot[bot] "
+                      f"(author={author_login!r}, committer={committer_login!r}, verified={verified}); skipping."
+                  )
+                  sys.exit(0)
+
+          files = gh_api(f"repos/{repo}/pulls/{pr_number}/files?per_page=100")
+          changed = {f.get("filename") for f in files}
+          allowed = {"Cargo.toml", "Cargo.lock"}
+          if "Cargo.lock" not in changed or not changed.issubset(allowed):
+              print(f"PR #{pr_number} changed unexpected files {sorted(changed)}; skipping.")
+              sys.exit(0)
+
+          lock_bytes, _ = fetch_repo_file("Cargo.lock", head_sha)
+          current_sources_bytes, current_sources_sha = fetch_repo_file(
+              "build-aux/cargo-sources.json", head_sha
+          )
+
+          script_path = pathlib.Path("build-aux/gen-cargo-sources.py")
+          spec = importlib.util.spec_from_file_location("gen_cargo_sources", script_path)
+          if spec is None or spec.loader is None:
+              raise RuntimeError(f"Failed to load {script_path}")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+
+          expected_json = mod.generate_cargo_sources_json(lock_bytes)
+          expected_bytes = expected_json.encode("utf-8")
+
+          if expected_bytes == current_sources_bytes:
+              print(f"build-aux/cargo-sources.json on PR #{pr_number} is already up to date; skipping.")
+              sys.exit(0)
+
+          # Omit custom author/committer so GitHub signs the commit as github-actions[bot] / web-flow.
+          gh_api(
+              f"repos/{repo}/contents/build-aux/cargo-sources.json",
+              method="PUT",
+              payload={
+                  "message": "chore(deps): regenerate cargo-sources.json",
+                  "content": base64.b64encode(expected_bytes).decode("ascii"),
+                  "branch": head_branch,
+                  "sha": current_sources_sha,
+              },
+          )
+          print(f"Committed updated build-aux/cargo-sources.json to {head_branch} (PR #{pr_number}).")
+
+          gh_api(
+              f"repos/{repo}/actions/workflows/ci.yml/dispatches",
+              method="POST",
+              payload={"ref": head_branch},
+          )
+          print(f"Dispatched ci.yml on {head_branch}.")
+
+          codeql_proc = subprocess.run(
+              [
+                  "gh",
+                  "api",
+                  "--method",
+                  "POST",
+                  f"repos/{repo}/actions/workflows/codeql.yml/dispatches",
+                  "--input",
+                  "-",
+              ],
+              input=json.dumps({"ref": head_branch}).encode("utf-8"),
+              capture_output=True,
+          )
+          if codeql_proc.returncode == 0:
+              print(f"Dispatched codeql.yml on {head_branch}.")
+          else:
+              stderr = codeql_proc.stderr.decode("utf-8", errors="replace").strip()
+              print(f"Warning: failed to dispatch codeql.yml on {head_branch}: {stderr}")
+          PY
+
   automerge:
     name: Approve and Auto-Merge Dependabot PR
     runs-on: ubuntu-latest
     if: >-
-      github.event.workflow_run.event == 'pull_request' &&
+      (
+        github.event.workflow_run.event == 'pull_request' ||
+        github.event.workflow_run.event == 'workflow_dispatch'
+      ) &&
       github.event.workflow_run.conclusion == 'success' &&
       (
         github.event.workflow_run.actor.login == 'dependabot[bot]' ||
@@ -90,25 +255,48 @@ jobs:
 
           pr = matching[0]
           pr_number = str(pr["number"])
+          head_ref = pr.get("head", {}).get("ref") or ""
           commits = gh_api(f"repos/{repo}/pulls/{pr_number}/commits")
           if not commits:
               print(f"PR #{pr_number} has no commits; skipping.")
               sys.exit(0)
 
+          dependabot_commits = 0
           update_types: list[str] = []
           for commit in commits:
               author_login = (commit.get("author") or {}).get("login")
               committer_login = (commit.get("committer") or {}).get("login")
               verified = (commit.get("commit", {}).get("verification") or {}).get("verified", False)
-              if author_login != "dependabot[bot]" or committer_login != "web-flow" or not verified:
+              if not verified:
+                  print(
+                      f"PR #{pr_number} contains unverified commit "
+                      f"(author={author_login!r}, committer={committer_login!r}, verified={verified}); skipping."
+                  )
+                  sys.exit(0)
+              if author_login == "dependabot[bot]" and committer_login == "web-flow":
+                  dependabot_commits += 1
+                  update_types.extend(extract_update_types(commit.get("commit", {}).get("message", "")))
+              elif (
+                  author_login == "github-actions[bot]"
+                  and committer_login in {"web-flow", "github-actions[bot]"}
+                  and head_ref.startswith("dependabot/cargo/")
+              ):
+                  detail = gh_api(f"repos/{repo}/commits/{commit['sha']}")
+                  filenames = [f.get("filename") for f in detail.get("files", [])]
+                  if filenames != ["build-aux/cargo-sources.json"]:
+                      print(
+                          f"PR #{pr_number} contains github-actions[bot] commit touching "
+                          f"unexpected files {filenames}; skipping."
+                      )
+                      sys.exit(0)
+              else:
                   print(
                       f"PR #{pr_number} contains commit not verified as dependabot[bot] "
                       f"(author={author_login!r}, committer={committer_login!r}, verified={verified}); skipping."
                   )
                   sys.exit(0)
-              update_types.extend(extract_update_types(commit.get("commit", {}).get("message", "")))
 
-          if not update_types:
+          if dependabot_commits == 0 or not update_types:
               print(f"PR #{pr_number} has no Dependabot updated-dependencies metadata; skipping.")
               sys.exit(0)
 

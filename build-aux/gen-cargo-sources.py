@@ -1,23 +1,16 @@
 #!/usr/bin/env python3
 """Generate Flatpak offline cargo-sources.json from Cargo.lock."""
 
+import argparse
 import json
 import pathlib
 import sys
 import tomllib
 
 
-def main() -> int:
-    root = pathlib.Path(__file__).resolve().parent.parent
-    lock_path = root / "Cargo.lock"
-    out_path = root / "build-aux" / "cargo-sources.json"
-
-    if not lock_path.exists():
-        print(f"Error: {lock_path} not found", file=sys.stderr)
-        return 1
-
-    with lock_path.open("rb") as f:
-        lock = tomllib.load(f)
+def generate_cargo_sources_json(lock_bytes: bytes) -> str:
+    """Return deterministic cargo-sources.json content for the given Cargo.lock bytes."""
+    lock = tomllib.loads(lock_bytes.decode("utf-8"))
 
     sources = []
     for pkg in lock.get("package", []):
@@ -63,11 +56,37 @@ def main() -> int:
         }
     )
 
-    with out_path.open("w", encoding="utf-8") as f:
-        json.dump(sources, f, indent=2)
-        f.write("\n")
+    return json.dumps(sources, indent=2) + "\n"
 
-    print(f"Wrote {len(sources)} source entries to {out_path}")
+
+def main() -> int:
+    root = pathlib.Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(
+        description="Generate Flatpak offline cargo-sources.json from Cargo.lock."
+    )
+    parser.add_argument(
+        "--lock",
+        type=pathlib.Path,
+        default=root / "Cargo.lock",
+        help="Path to Cargo.lock (default: repo Cargo.lock)",
+    )
+    parser.add_argument(
+        "--output",
+        type=pathlib.Path,
+        default=root / "build-aux" / "cargo-sources.json",
+        help="Path to write cargo-sources.json (default: build-aux/cargo-sources.json)",
+    )
+    args = parser.parse_args()
+
+    if not args.lock.exists():
+        print(f"Error: {args.lock} not found", file=sys.stderr)
+        return 1
+
+    output_text = generate_cargo_sources_json(args.lock.read_bytes())
+    sources = json.loads(output_text)
+
+    args.output.write_text(output_text, encoding="utf-8")
+    print(f"Wrote {len(sources)} source entries to {args.output}")
     return 0
 
 

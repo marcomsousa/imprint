@@ -54,15 +54,15 @@
   {
     "type": "archive",
     "archive-type": "tar-gzip",
-    "url": "https://static.crates.io/crates/cc/cc-1.14.0.crate",
-    "sha256": "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9",
-    "dest": "cargo/vendor/cc-1.14.0"
+    "url": "https://static.crates.io/crates/cc/cc-1.15.0.crate",
+    "sha256": "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915",
+    "dest": "cargo/vendor/cc-1.15.0"
   },
   {
     "type": "inline",
-    "dest": "cargo/vendor/cc-1.14.0",
+    "dest": "cargo/vendor/cc-1.15.0",
     "dest-filename": ".cargo-checksum.json",
-    "contents": "{\"files\": {}, \"package\": \"e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9\"}"
+    "contents": "{\"files\": {}, \"package\": \"6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915\"}"
   },
   {
     "type": "archive",

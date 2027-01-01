@@ -55,12 +55,12 @@ If you prefer installing directly from the GPG-signed OSTree repository hosted o
 
 - **Zero-setup discovery & saved printers:** Automatically finds IPP/IPPS printers on your local network (deduplicating IPv4/IPv6 and multi-interface advertisements), or lets you add any printer by IP address or URI — saved across restarts with Undo on removal.
 - **Live ink, toner & printer health:** Inspect ink and toner levels, printer status, firmware details, and supported capabilities, or open your printer's web interface in one click.
-- **Interactive PDF printing:** Open PDFs from the desktop file chooser, drag-and-drop, or "Open With Imprint" — including **password-protected PDFs** — with a live Print Preview (zoom, drag-to-pan, grayscale preview) and real printer options (copies, custom page ranges, color/monochrome, duplex, paper size, media type, print quality, orientation, scaling, and up to 600 dpi).
+- **Interactive PDF printing:** Open PDFs from the desktop file chooser, drag-and-drop, or "Open With Imprint" — including **password-protected PDFs** — with a live Print Preview (zoom, drag-to-pan, grayscale preview) and real printer options (copies, custom page ranges, odd/even page filtering, reverse order, pages per sheet 2-up/4-up, color/monochrome, duplex, paper size, paper tray, media type, borderless printing with hardware margin awareness, print quality, orientation, scaling, and up to 600 dpi).
 - **Test Print & Identify Printer:** Print a built-in diagnostic test sheet to verify alignment, colors, and ink health, or trigger your printer's beep/display alert to identify the physical device.
 - **Privacy-first sandbox & safe diagnostics:** Imprint never requests full home-directory access (`xdg-desktop-portal` opens only the PDFs you choose), and one-click **Export Diagnostics…** redacts local IPs, hostnames, and UUIDs before sharing bug reports.
 - **Multilingual & keyboard-friendly:** Translated into English, Spanish, Portuguese, French, German, and Italian, with full keyboard shortcuts (`Ctrl+?`).
 
-![Imprint ink levels and driverless IPP capabilities in dark style](data/screenshots/ipp-capabilities.png)
+![Imprint driverless IPP capabilities in dark style](data/screenshots/ipp-capabilities.png)
 
 ## CLI Usage
 
@@ -73,6 +73,8 @@ flatpak run io.github.marcomsousa.Imprint --diagnostics 192.168.1.50
 flatpak run io.github.marcomsousa.Imprint --test-print 192.168.1.50 --dry-run
 flatpak run io.github.marcomsousa.Imprint --print-pdf 192.168.1.50 /path/to/document.pdf --dry-run
 ```
+
+`--print-pdf` also accepts layout and tray flags including `--media-source`, `--borderless`, `--nup <1|2|4>`, `--page-set <all|odd|even>`, and `--reverse` (run `--help` for the full list).
 
 ## How It Works
 

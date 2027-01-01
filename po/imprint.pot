@@ -640,3 +640,119 @@ msgid "{count} sheet"
 msgid_plural "{count} sheets"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "Page Set"
+msgstr ""
+
+msgid "Odd Pages Only"
+msgstr ""
+
+msgid "Even Pages Only"
+msgstr ""
+
+msgid "Reverse Order"
+msgstr ""
+
+msgid "Print pages from last to first"
+msgstr ""
+
+msgid "Paper Tray"
+msgstr ""
+
+msgid "Paper Trays"
+msgstr ""
+
+msgid "Borderless"
+msgstr ""
+
+msgid "Print to the edge of the paper"
+msgstr ""
+
+msgid "Supported"
+msgstr ""
+
+msgid "Pages per Sheet"
+msgstr ""
+
+msgid "1 Page per Sheet"
+msgstr ""
+
+msgid "2 Pages per Sheet"
+msgstr ""
+
+msgid "4 Pages per Sheet"
+msgstr ""
+
+msgid "Sheet {pos} of {total} (PDF p. {pages})"
+msgstr ""
+
+msgid "Print ({count} sheet)"
+msgid_plural "Print ({count} sheets)"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "No pages match the selected filter."
+msgstr ""
+
+msgid "Main Tray"
+msgstr ""
+
+msgid "Alternate Tray"
+msgstr ""
+
+msgid "Manual Feed"
+msgstr ""
+
+msgid "Photo Tray"
+msgstr ""
+
+msgid "Rear Feed"
+msgstr ""
+
+msgid "Top Tray"
+msgstr ""
+
+msgid "Middle Tray"
+msgstr ""
+
+msgid "Bottom Tray"
+msgstr ""
+
+msgid "Side Tray"
+msgstr ""
+
+msgid "Left Tray"
+msgstr ""
+
+msgid "Right Tray"
+msgstr ""
+
+msgid "Center Tray"
+msgstr ""
+
+msgid "Bypass Tray"
+msgstr ""
+
+msgid "Large Capacity Tray"
+msgstr ""
+
+msgid "Main Roll"
+msgstr ""
+
+msgid "Alternate Roll"
+msgstr ""
+
+msgid "Disc Tray"
+msgstr ""
+
+msgid "Hagaki Tray"
+msgstr ""
+
+msgid "Envelope Feeder"
+msgstr ""
+
+msgid "Tray {n}"
+msgstr ""
+
+msgid "Roll {n}"
+msgstr ""

@@ -168,9 +168,31 @@ pub fn format_redacted_report(
         );
         write_opt_field(&mut out, "media_types", d.media_types.as_deref());
         write_opt_field(&mut out, "media_type_default", d.media_type_default.as_deref());
+        write_opt_field(&mut out, "media_sources", d.media_sources.as_deref());
+        write_opt_field(
+            &mut out,
+            "media_source_default",
+            d.media_source_default.as_deref(),
+        );
         write_opt_field(&mut out, "media_default", d.media_default.as_deref());
         write_opt_field(&mut out, "media_ready", d.media_ready.as_deref());
         write_opt_field(&mut out, "media_supported", d.media_supported.as_deref());
+        let _ = writeln!(out, "supports_borderless: {}", d.supports_borderless);
+        if d.margin_top_mm100.is_some()
+            || d.margin_bottom_mm100.is_some()
+            || d.margin_left_mm100.is_some()
+            || d.margin_right_mm100.is_some()
+        {
+            let fmt_m = |m: Option<i32>| m.map_or_else(|| "unknown".to_string(), |v| v.to_string());
+            let _ = writeln!(
+                out,
+                "margins_mm100: top={}, bottom={}, left={}, right={}",
+                fmt_m(d.margin_top_mm100),
+                fmt_m(d.margin_bottom_mm100),
+                fmt_m(d.margin_left_mm100),
+                fmt_m(d.margin_right_mm100),
+            );
+        }
         let _ = writeln!(out, "copies_max: {}", d.copies_max);
         let _ = writeln!(out, "supports_create_job: {}", d.supports_create_job);
         let _ = writeln!(
@@ -421,9 +443,16 @@ mod tests {
             print_quality_default: Some("normal".to_string()),
             media_types: Some("stationery, photographic-glossy".to_string()),
             media_type_default: Some("stationery".to_string()),
+            media_sources: Some("main, photo".to_string()),
+            media_source_default: Some("main".to_string()),
             media_supported: Some("iso_a4_210x297mm, na_letter_8.5x11in".to_string()),
             media_ready: Some("iso_a4_210x297mm".to_string()),
             media_default: Some("iso_a4_210x297mm".to_string()),
+            margin_top_mm100: Some(423),
+            margin_bottom_mm100: Some(423),
+            margin_left_mm100: Some(340),
+            margin_right_mm100: Some(340),
+            supports_borderless: true,
             pwg_raster_types: Some("srgb_8, sgray_8".to_string()),
             copies_max: 99,
             supports_create_job: true,
@@ -470,6 +499,10 @@ mod tests {
         assert!(report.contains("resolved_ip: <REDACTED_IPV4>"));
         assert!(report.contains("web_interface: http://<REDACTED_HOST>/PRESENTATION/HTML/TOP/PRTINFO.HTML"));
         assert!(report.contains("operations_supported: Print-Job, Validate-Job, Create-Job, Send-Document, Identify-Printer"));
+        assert!(report.contains("media_sources: main, photo"));
+        assert!(report.contains("media_source_default: main"));
+        assert!(report.contains("supports_borderless: true"));
+        assert!(report.contains("margins_mm100: top=423, bottom=423, left=340, right=340"));
         assert!(report.contains("supports_identify_printer: true"));
         assert!(report.contains("identify_actions: flash"));
         assert!(report.contains("Black ink (ink, #000000): 42%"));

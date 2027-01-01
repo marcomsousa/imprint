@@ -33,6 +33,11 @@ Usage:
       --sides <mode>                         one-sided, two-sided-long-edge, two-sided-short-edge
       --media <keyword>                      PWG media keyword (e.g. iso_a4_210x297mm)
       --media-type <type>                    IPP media-type keyword
+      --media-source <source>                IPP media-source tray keyword
+      --borderless                           Print borderless when supported
+      --nup <1|2|4>                          Pages per sheet (1, 2, or 4)
+      --page-set <all|odd|even>              Print all, odd, or even pages
+      --reverse                              Print sheets in reverse order
       --quality <draft|normal|high>          Print quality
       --dpi <n>                              Raster resolution in DPI
       --orientation <auto|portrait|landscape>
@@ -147,6 +152,23 @@ fn format_details_json(d: &cups::PrinterDetails) -> String {
         })
         .collect();
 
+    let margins_json = if d.margin_top_mm100.is_some()
+        || d.margin_bottom_mm100.is_some()
+        || d.margin_left_mm100.is_some()
+        || d.margin_right_mm100.is_some()
+    {
+        let opt_i32 = |v: Option<i32>| v.map_or_else(|| "null".to_string(), |n| n.to_string());
+        format!(
+            "{{\"top\": {}, \"bottom\": {}, \"left\": {}, \"right\": {}}}",
+            opt_i32(d.margin_top_mm100),
+            opt_i32(d.margin_bottom_mm100),
+            opt_i32(d.margin_left_mm100),
+            opt_i32(d.margin_right_mm100),
+        )
+    } else {
+        "null".to_string()
+    };
+
     format!(
         concat!(
             "{{\n",
@@ -168,6 +190,10 @@ fn format_details_json(d: &cups::PrinterDetails) -> String {
             "  \"media\": {},\n",
             "  \"media_ready\": {},\n",
             "  \"media_default\": {},\n",
+            "  \"media_sources\": {},\n",
+            "  \"media_source_default\": {},\n",
+            "  \"supports_borderless\": {},\n",
+            "  \"margins_mm100\": {},\n",
             "  \"copies_max\": {},\n",
             "  \"supports_create_job\": {},\n",
             "  \"supports_identify_printer\": {},\n",
@@ -196,6 +222,10 @@ fn format_details_json(d: &cups::PrinterDetails) -> String {
         json_csv_array(d.media_supported.as_deref()),
         json_csv_array(d.media_ready.as_deref()),
         json_opt_str(d.media_default.as_deref()),
+        json_csv_array(d.media_sources.as_deref()),
+        json_opt_str(d.media_source_default.as_deref()),
+        d.supports_borderless,
+        margins_json,
         d.copies_max,
         d.supports_create_job,
         d.supports_identify_printer,
@@ -334,6 +364,30 @@ fn print_printer_details(details: &cups::PrinterDetails) {
     if let Some(sides) = &details.sides_supported {
         println!("    Duplex      : {sides}");
     }
+    if let Some(sources) = &details.media_sources {
+        println!(
+            "    Paper Trays : {} (default: {})",
+            sources,
+            details.media_source_default.as_deref().unwrap_or("n/a")
+        );
+    }
+    if details.supports_borderless {
+        println!("    Borderless  : Supported");
+    }
+    if details.margin_top_mm100.is_some()
+        || details.margin_bottom_mm100.is_some()
+        || details.margin_left_mm100.is_some()
+        || details.margin_right_mm100.is_some()
+    {
+        let fmt_m = |m: Option<i32>| m.map_or_else(|| "n/a".to_string(), |v| v.to_string());
+        println!(
+            "    Margins     : top={}, bottom={}, left={}, right={} (1/100 mm)",
+            fmt_m(details.margin_top_mm100),
+            fmt_m(details.margin_bottom_mm100),
+            fmt_m(details.margin_left_mm100),
+            fmt_m(details.margin_right_mm100)
+        );
+    }
     if !details.markers.is_empty() {
         println!("    Markers     :");
         for m in &details.markers {
@@ -442,8 +496,10 @@ fn run_cli_print_pdf(args: &[String], pos: usize) -> std::process::ExitCode {
         eprintln!(
             "Usage: imprint --print-pdf <ip-or-uri> <file.pdf> [--pages <range>] [--copies <n>] \
              [--color <mode>] [--sides <mode>] [--media <keyword>] [--media-type <type>] \
-             [--quality <draft|normal|high>] [--dpi <n>] [--orientation <auto|portrait|landscape>] \
-             [--scaling <fit|none|fill>] [--password <pw>] [--dry-run] [--save-preview-png <path>]"
+             [--media-source <source>] [--borderless] [--nup <1|2|4>] [--page-set <all|odd|even>] \
+             [--reverse] [--quality <draft|normal|high>] [--dpi <n>] \
+             [--orientation <auto|portrait|landscape>] [--scaling <fit|none|fill>] \
+             [--password <pw>] [--dry-run] [--save-preview-png <path>]"
         );
         return std::process::ExitCode::FAILURE;
     };
@@ -485,6 +541,33 @@ fn run_cli_print_pdf(args: &[String], pos: usize) -> std::process::ExitCode {
     }
     if let Some(media_type) = arg_value(args, "--media-type") {
         opts.media_type = Some(media_type.to_string());
+    }
+    if let Some(media_source) = arg_value(args, "--media-source") {
+        opts.media_source = Some(media_source.to_string());
+    }
+    if args.iter().any(|a| a == "--borderless") {
+        opts.borderless = true;
+    }
+    if let Some(nup) = arg_value(args, "--nup") {
+        match cups::PagesPerSheet::from_keyword(nup) {
+            Ok(p) => opts.pages_per_sheet = p,
+            Err(e) => {
+                eprintln!("{e}");
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    }
+    if let Some(page_set) = arg_value(args, "--page-set") {
+        match cups::PageSubset::from_keyword(page_set) {
+            Ok(s) => opts.page_subset = s,
+            Err(e) => {
+                eprintln!("{e}");
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    }
+    if args.iter().any(|a| a == "--reverse") {
+        opts.reverse_order = true;
     }
     if let Some(quality) = arg_value(args, "--quality") {
         opts.print_quality = Some(quality.to_string());

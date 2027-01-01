@@ -640,3 +640,119 @@ msgid "{count} sheet"
 msgid_plural "{count} sheets"
 msgstr[0] "{count} folha"
 msgstr[1] "{count} folhas"
+
+msgid "Page Set"
+msgstr "Conjunto de páginas"
+
+msgid "Odd Pages Only"
+msgstr "Apenas páginas ímpares"
+
+msgid "Even Pages Only"
+msgstr "Apenas páginas pares"
+
+msgid "Reverse Order"
+msgstr "Ordem inversa"
+
+msgid "Print pages from last to first"
+msgstr "Imprimir páginas da última para a primeira"
+
+msgid "Paper Tray"
+msgstr "Bandeja de papel"
+
+msgid "Paper Trays"
+msgstr "Bandejas de papel"
+
+msgid "Borderless"
+msgstr "Sem margens"
+
+msgid "Print to the edge of the paper"
+msgstr "Imprimir até à margem do papel"
+
+msgid "Supported"
+msgstr "Suportado"
+
+msgid "Pages per Sheet"
+msgstr "Páginas por folha"
+
+msgid "1 Page per Sheet"
+msgstr "1 página por folha"
+
+msgid "2 Pages per Sheet"
+msgstr "2 páginas por folha"
+
+msgid "4 Pages per Sheet"
+msgstr "4 páginas por folha"
+
+msgid "Sheet {pos} of {total} (PDF p. {pages})"
+msgstr "Folha {pos} de {total} (PDF pág. {pages})"
+
+msgid "Print ({count} sheet)"
+msgid_plural "Print ({count} sheets)"
+msgstr[0] "Imprimir ({count} folha)"
+msgstr[1] "Imprimir ({count} folhas)"
+
+msgid "No pages match the selected filter."
+msgstr "Nenhuma página corresponde ao filtro selecionado."
+
+msgid "Main Tray"
+msgstr "Bandeja principal"
+
+msgid "Alternate Tray"
+msgstr "Bandeja alternativa"
+
+msgid "Manual Feed"
+msgstr "Alimentação manual"
+
+msgid "Photo Tray"
+msgstr "Bandeja fotográfica"
+
+msgid "Rear Feed"
+msgstr "Alimentação traseira"
+
+msgid "Top Tray"
+msgstr "Bandeja superior"
+
+msgid "Middle Tray"
+msgstr "Bandeja intermédia"
+
+msgid "Bottom Tray"
+msgstr "Bandeja inferior"
+
+msgid "Side Tray"
+msgstr "Bandeja lateral"
+
+msgid "Left Tray"
+msgstr "Bandeja esquerda"
+
+msgid "Right Tray"
+msgstr "Bandeja direita"
+
+msgid "Center Tray"
+msgstr "Bandeja central"
+
+msgid "Bypass Tray"
+msgstr "Bandeja multifunções"
+
+msgid "Large Capacity Tray"
+msgstr "Bandeja de grande capacidade"
+
+msgid "Main Roll"
+msgstr "Rolo principal"
+
+msgid "Alternate Roll"
+msgstr "Rolo alternativo"
+
+msgid "Disc Tray"
+msgstr "Bandeja de discos"
+
+msgid "Hagaki Tray"
+msgstr "Bandeja Hagaki"
+
+msgid "Envelope Feeder"
+msgstr "Alimentador de envelopes"
+
+msgid "Tray {n}"
+msgstr "Bandeja {n}"
+
+msgid "Roll {n}"
+msgstr "Rolo {n}"

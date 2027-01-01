@@ -1154,6 +1154,17 @@ impl ImprintWindow {
         if let Some(media) = details.media_types.as_deref() {
             caps_group.add(&info_row(&tr("Media Types"), media, false));
         }
+        let media_sources = details.supported_media_sources();
+        if !media_sources.is_empty() {
+            let tray_labels: Vec<String> = media_sources
+                .iter()
+                .map(|s| cups::friendly_media_source_ui_label(s))
+                .collect();
+            caps_group.add(&info_row(&tr("Paper Trays"), &tray_labels.join(", "), false));
+        }
+        if details.supports_borderless {
+            caps_group.add(&info_row(&tr("Borderless"), &tr("Supported"), false));
+        }
 
         prefs.add(&caps_group);
 
@@ -2279,6 +2290,13 @@ mod tests {
             media_supported: None,
             media_ready: None,
             media_default: None,
+            media_sources: None,
+            media_source_default: None,
+            margin_top_mm100: None,
+            margin_bottom_mm100: None,
+            margin_left_mm100: None,
+            margin_right_mm100: None,
+            supports_borderless: false,
             pwg_raster_types: None,
             copies_max: 99,
             supports_create_job: true,

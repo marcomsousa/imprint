@@ -640,3 +640,119 @@ msgid "{count} sheet"
 msgid_plural "{count} sheets"
 msgstr[0] "{count} Blatt"
 msgstr[1] "{count} Blätter"
+
+msgid "Page Set"
+msgstr "Seitenauswahl"
+
+msgid "Odd Pages Only"
+msgstr "Nur ungerade Seiten"
+
+msgid "Even Pages Only"
+msgstr "Nur gerade Seiten"
+
+msgid "Reverse Order"
+msgstr "Umgekehrte Reihenfolge"
+
+msgid "Print pages from last to first"
+msgstr "Seiten von der letzten zur ersten drucken"
+
+msgid "Paper Tray"
+msgstr "Papierfach"
+
+msgid "Paper Trays"
+msgstr "Papierfächer"
+
+msgid "Borderless"
+msgstr "Randlos"
+
+msgid "Print to the edge of the paper"
+msgstr "Bis zum Papierrand drucken"
+
+msgid "Supported"
+msgstr "Unterstützt"
+
+msgid "Pages per Sheet"
+msgstr "Seiten pro Blatt"
+
+msgid "1 Page per Sheet"
+msgstr "1 Seite pro Blatt"
+
+msgid "2 Pages per Sheet"
+msgstr "2 Seiten pro Blatt"
+
+msgid "4 Pages per Sheet"
+msgstr "4 Seiten pro Blatt"
+
+msgid "Sheet {pos} of {total} (PDF p. {pages})"
+msgstr "Blatt {pos} von {total} (PDF S. {pages})"
+
+msgid "Print ({count} sheet)"
+msgid_plural "Print ({count} sheets)"
+msgstr[0] "Drucken ({count} Blatt)"
+msgstr[1] "Drucken ({count} Blätter)"
+
+msgid "No pages match the selected filter."
+msgstr "Keine Seiten entsprechen dem ausgewählten Filter."
+
+msgid "Main Tray"
+msgstr "Hauptfach"
+
+msgid "Alternate Tray"
+msgstr "Alternativfach"
+
+msgid "Manual Feed"
+msgstr "Manueller Einzug"
+
+msgid "Photo Tray"
+msgstr "Fotofach"
+
+msgid "Rear Feed"
+msgstr "Hinterer Einzug"
+
+msgid "Top Tray"
+msgstr "Oberes Fach"
+
+msgid "Middle Tray"
+msgstr "Mittleres Fach"
+
+msgid "Bottom Tray"
+msgstr "Unteres Fach"
+
+msgid "Side Tray"
+msgstr "Seitenfach"
+
+msgid "Left Tray"
+msgstr "Linkes Fach"
+
+msgid "Right Tray"
+msgstr "Rechtes Fach"
+
+msgid "Center Tray"
+msgstr "Mittelfach"
+
+msgid "Bypass Tray"
+msgstr "Universalzufuhr"
+
+msgid "Large Capacity Tray"
+msgstr "Großraumfach"
+
+msgid "Main Roll"
+msgstr "Hauptrolle"
+
+msgid "Alternate Roll"
+msgstr "Alternativrolle"
+
+msgid "Disc Tray"
+msgstr "Disc-Fach"
+
+msgid "Hagaki Tray"
+msgstr "Hagaki-Fach"
+
+msgid "Envelope Feeder"
+msgstr "Umschlagzufuhr"
+
+msgid "Tray {n}"
+msgstr "Fach {n}"
+
+msgid "Roll {n}"
+msgstr "Rolle {n}"

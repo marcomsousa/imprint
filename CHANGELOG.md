@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-01
+
+### Added
+- **Paper trays, borderless printing & sheet layout controls:** Added paper tray selection (`media-source`), borderless printing with hardware-margin-aware scaling (emitting a single `media-col` with zero margins when borderless is enabled and omitting conflicting bare `media`), N-up sheet layouts (1-up, 2-up, 4-up), odd/even page filtering, and reverse page order across `csrc/cups3_shim.c`, `src/cups.rs`, `csrc/pdf_shim.c`, `src/pdf.rs`, `src/print_dialog.rs`, `src/window.rs`, `src/diagnostics.rs`, and `--print-pdf` CLI flags (`--media-source`, `--borderless`, `--nup`, `--page-set`, `--reverse`) (#47).
+- **Shared preview/raster imposition pipeline & tests:** Added `imprint_pdf_render_sheet()` / `build_print_sheets()` so Print Preview and raster output share margin inset, N-up grid, rotation, and filtering logic, rejecting imposition on direct-PDF-only printers while resolving `media-col.media-size` for 1-up direct PDF jobs. Updated `po/imprint.pot` and all translations (`es`, `pt`, `fr`, `de`, `it`), added 7 `mock_ipp` tests (32 total) with `BorderlessTrays`/`MarginedNoSource` profiles, and added `ui_headless` Scenario 8c (#47).
+
+### Changed
+- **Screenshots, README & store metadata:** Refreshed v0.6.0 and v0.7.0 light/dark screenshots and updated `README.md` with the new print options, `--print-pdf` flags, and technical deep-dive link (#41, #46, #48). Promoted `driverless` and `pdf` in Flathub keywords (#44).
+- **CI & dependencies:** Auto-synced `build-aux/cargo-sources.json` for Dependabot Cargo updates (#43), added retries for network-dependent AppStream validation steps (#45), and bumped `cc` from `1.14.0` to `1.15.0` (#42).
+
 ## [0.6.0] - 2026-12-27
 
 ### Added
@@ -137,7 +147,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Headless CLI verification modes**: `--discover-cli` and `--probe <uri>`.
 - Local offline Flatpak development manifest (`io.github.marcomsousa.Imprint.yml`) and deterministic Cargo vendor source generator (`build-aux/gen-cargo-sources.py`).
 
-[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/marcomsousa/imprint/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/marcomsousa/imprint/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/marcomsousa/imprint/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/marcomsousa/imprint/compare/v0.5.0...v0.5.1

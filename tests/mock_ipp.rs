@@ -2100,7 +2100,8 @@ fn nup_two_up_and_four_up_render_expected_sheets_and_cell_colors() {
     ));
     let cancel = AtomicBool::new(false);
 
-    // 2-up on portrait A4 => 1 col x 2 rows (top, bottom)
+    // 2-up + Auto on portrait PDF composes a landscape logical sheet (page 1 left, page 2 right)
+    // rotated -90 deg CCW onto physical portrait A4 (page 1 bottom, page 2 top).
     let mut opts_2 = imprint::cups::PrintJobOptions::from_printer_details(&details);
     opts_2.pages_per_sheet = imprint::cups::PagesPerSheet::Two;
     opts_2.color_mode = Some("color".to_string());
@@ -2126,7 +2127,7 @@ fn nup_two_up_and_four_up_render_expected_sheets_and_cell_colors() {
 
     let raw_2 = fs::read(p.last_spool_file()).expect("read 2-up spool");
     let pages_2 = sample_pwg_raster_rgb(&raw_2, |h| {
-        vec![(h.width / 2, h.height / 4), (h.width / 2, (3 * h.height) / 4)]
+        vec![(h.width / 2, (3 * h.height) / 4), (h.width / 2, h.height / 4)]
     })
     .expect("sample 2-up");
     assert_eq!(pages_2.len(), 2);
@@ -2201,7 +2202,8 @@ fn page_subset_reverse_and_combined_nup_pipeline() {
     let cancel = AtomicBool::new(false);
     let center = |h: &PwgPageHeader| vec![(h.width / 2, h.height / 2)];
     let two_up_cells = |h: &PwgPageHeader| {
-        vec![(h.width / 2, h.height / 4), (h.width / 2, (3 * h.height) / 4)]
+        // Logical left cell -> physical bottom half; logical right cell -> physical top half.
+        vec![(h.width / 2, (3 * h.height) / 4), (h.width / 2, h.height / 4)]
     };
 
     // Odd => [Red, Blue]
@@ -2382,5 +2384,184 @@ fn direct_pdf_rejects_imposition_and_forwards_media_source() {
             && !media_col.contains("21000")
             && !media_col.contains("29700"),
         "expected media-source=photo and Letter dims (21590x27940) in IPP_MEDIA_COL={media_col:?}"
+    );
+}
+
+/// Writes a 2-page asymmetric quadrant PDF: page 1 portrait (595x842), page 2 landscape (842x595).
+/// Each page has TL=Red, TR=Green, BL=Blue, BR=Yellow in PDF upright orientation.
+fn write_orient_quadrant_pdf(path: &Path) -> PathBuf {
+    let dims = [(595u32, 842u32), (842u32, 595u32)];
+    let mut pdf = Vec::from(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".as_slice());
+    let mut offsets = vec![0usize];
+    let push_obj = |buf: &mut Vec<u8>, offs: &mut Vec<usize>, id: usize, body: &str| {
+        assert_eq!(offs.len(), id);
+        offs.push(buf.len());
+        buf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    };
+    push_obj(&mut pdf, &mut offsets, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    push_obj(&mut pdf, &mut offsets, 2, "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>");
+    for (i, &(w, h)) in dims.iter().enumerate() {
+        let pid = 3 + i * 2;
+        let cid = pid + 1;
+        let hw = w / 2;
+        let hh = h / 2;
+        push_obj(
+            &mut pdf,
+            &mut offsets,
+            pid,
+            &format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Contents {cid} 0 R /Resources << >> >>"
+            ),
+        );
+        let content = format!(
+            "1.0 0.0 0.0 rg 0 {hh} {hw} {hh} re f \
+             0.0 1.0 0.0 rg {hw} {hh} {hw} {hh} re f \
+             0.0 0.0 1.0 rg 0 0 {hw} {hh} re f \
+             1.0 1.0 0.0 rg {hw} 0 {hw} {hh} re f\n"
+        );
+        push_obj(
+            &mut pdf,
+            &mut offsets,
+            cid,
+            &format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
+        );
+    }
+    let xref_pos = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n", offsets.len()).as_bytes());
+    pdf.extend_from_slice(b"0000000000 65535 f \n");
+    for off in offsets.iter().skip(1) {
+        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+            offsets.len()
+        )
+        .as_bytes(),
+    );
+    fs::write(path, pdf).expect("write orient-quadrant.pdf");
+    path.to_path_buf()
+}
+
+#[test]
+fn landscape_orientation_raster_geometry_on_portrait_and_landscape_pdfs() {
+    if !mock_available() {
+        return;
+    }
+    let p = MockPrinter::start(Kind::BorderlessTrays);
+    let details = imprint::cups::probe_printer(&p.uri, None, 5000).expect("probe borderless");
+    let pdf_path = write_orient_quadrant_pdf(&p.dir.join("orient-quadrant.pdf"));
+    let doc = Arc::new(Mutex::new(
+        imprint::pdf::PdfDocument::open(&pdf_path).expect("open orient-quadrant.pdf"),
+    ));
+    let cancel = AtomicBool::new(false);
+
+    // 1. Portrait PDF (page 1) + Landscape orientation on borderless portrait A4:
+    // Logical sheet is landscape 297x210 with centered portrait content (white left/right bands),
+    // rotated -90 deg CCW onto physical portrait A4 (white top/bottom bands, inked left/right).
+    let mut opts_pl = imprint::cups::PrintJobOptions::from_printer_details(&details);
+    opts_pl.page_range = "1".to_string();
+    opts_pl.orientation = imprint::cups::PageOrientation::Landscape;
+    opts_pl.borderless = true;
+    opts_pl.color_mode = Some("color".to_string());
+    opts_pl.resolution_dpi = Some(300);
+    imprint::pdf::print_pdf_document(
+        &p.uri, None, Some(&details), &doc, Some(&pdf_path), "orient-pl.pdf", false,
+        &opts_pl, false, None, &cancel, &mut |_, _| {},
+    )
+    .expect("print portrait PDF in landscape");
+    let raw_pl = fs::read(p.last_spool_file()).expect("read orient-pl spool");
+    let pages_pl = sample_pwg_raster_rgb(&raw_pl, |h| {
+        vec![
+            (h.width / 2, 20),             // 0: physical top band (logical right letterbox -> white)
+            (h.width / 2, h.height - 21),  // 1: physical bottom band (logical left letterbox -> white)
+            (h.width / 4, (5 * h.height) / 8), // 2: logical TL (red) -> phys BL
+            (h.width / 4, (3 * h.height) / 8), // 3: logical TR (green) -> phys TL
+            ((3 * h.width) / 4, (5 * h.height) / 8), // 4: logical BL (blue) -> phys BR
+            ((3 * h.width) / 4, (3 * h.height) / 8), // 5: logical BR (yellow) -> phys TR
+        ]
+    })
+    .expect("sample orient-pl");
+    assert_eq!(pages_pl.len(), 1);
+    let spl = &pages_pl[0].1;
+    assert_eq!(classify_rgb(spl[0]), PageColor::White);
+    assert_eq!(classify_rgb(spl[1]), PageColor::White);
+    assert_eq!(
+        [
+            classify_rgb(spl[2]),
+            classify_rgb(spl[3]),
+            classify_rgb(spl[4]),
+            classify_rgb(spl[5]),
+        ],
+        [PageColor::Red, PageColor::Green, PageColor::Blue, PageColor::Yellow]
+    );
+
+    // 2. Landscape PDF (page 2) + Auto orientation on borderless portrait A4:
+    // Fills entire physical sheet edge-to-edge under -90 deg CCW rotation.
+    let mut opts_la = opts_pl.clone();
+    opts_la.page_range = "2".to_string();
+    opts_la.orientation = imprint::cups::PageOrientation::Auto;
+    imprint::pdf::print_pdf_document(
+        &p.uri, None, Some(&details), &doc, Some(&pdf_path), "orient-la.pdf", false,
+        &opts_la, false, None, &cancel, &mut |_, _| {},
+    )
+    .expect("print landscape PDF in auto");
+    let raw_la = fs::read(p.last_spool_file()).expect("read orient-la spool");
+    let pages_la = sample_pwg_raster_rgb(&raw_la, |h| {
+        vec![
+            (10, h.height - 11),           // 0: phys BL = logical TL (red)
+            (10, 10),                      // 1: phys TL = logical TR (green)
+            (h.width - 11, h.height - 11), // 2: phys BR = logical BL (blue)
+            (h.width - 11, 10),            // 3: phys TR = logical BR (yellow)
+        ]
+    })
+    .expect("sample orient-la");
+    assert_eq!(pages_la.len(), 1);
+    assert_eq!(
+        [
+            classify_rgb(pages_la[0].1[0]),
+            classify_rgb(pages_la[0].1[1]),
+            classify_rgb(pages_la[0].1[2]),
+            classify_rgb(pages_la[0].1[3]),
+        ],
+        [PageColor::Red, PageColor::Green, PageColor::Blue, PageColor::Yellow]
+    );
+
+    // 3. Landscape PDF + Landscape orientation with hardware margins (423mm100):
+    // Keeps upright rotated quadrants and white border on all 4 physical edges.
+    let mut opts_lm = opts_la;
+    opts_lm.orientation = imprint::cups::PageOrientation::Landscape;
+    opts_lm.borderless = false;
+    imprint::pdf::print_pdf_document(
+        &p.uri, None, Some(&details), &doc, Some(&pdf_path), "orient-lm.pdf", false,
+        &opts_lm, false, None, &cancel, &mut |_, _| {},
+    )
+    .expect("print landscape PDF with margins");
+    let raw_lm = fs::read(p.last_spool_file()).expect("read orient-lm spool");
+    let pages_lm = sample_pwg_raster_rgb(&raw_lm, |h| {
+        vec![
+            (h.width / 2, 10),                       // 0: top margin white
+            (h.width / 2, h.height - 11),            // 1: bottom margin white
+            (10, h.height / 2),                      // 2: left margin white
+            (h.width - 11, h.height / 2),            // 3: right margin white
+            (h.width / 4, (3 * h.height) / 4),       // 4: phys BL = logical TL (red)
+            (h.width / 4, h.height / 4),             // 5: phys TL = logical TR (green)
+            ((3 * h.width) / 4, (3 * h.height) / 4), // 6: phys BR = logical BL (blue)
+            ((3 * h.width) / 4, h.height / 4),       // 7: phys TR = logical BR (yellow)
+        ]
+    })
+    .expect("sample orient-lm");
+    let slm = &pages_lm[0].1;
+    for i in 0..4 {
+        assert_eq!(classify_rgb(slm[i]), PageColor::White, "edge margin[{i}] should be white: {slm:?}");
+    }
+    assert_eq!(
+        [
+            classify_rgb(slm[4]),
+            classify_rgb(slm[5]),
+            classify_rgb(slm[6]),
+            classify_rgb(slm[7]),
+        ],
+        [PageColor::Red, PageColor::Green, PageColor::Blue, PageColor::Yellow]
     );
 }

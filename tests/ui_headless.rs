@@ -1026,6 +1026,31 @@ fn run_ui_scenarios(
             .expect("Page Set row must be visible");
         let reverse_row = find_visible_row_by_title::<adw::SwitchRow>(root, "Reverse Order")
             .expect("Reverse Order row must be visible");
+        let orient_row = find_visible_row_by_title::<adw::ComboRow>(root, "Orientation")
+            .expect("Orientation row must be visible");
+
+        // Switching Orientation to Landscape orients the preview sheet horizontally (width > height);
+        // switching back to Portrait restores vertical orientation (width < height).
+        orient_row.set_selected(2); // Landscape
+        assert!(
+            pump_until(5000, || {
+                find_widget::<gtk::Picture>(root)
+                    .and_then(|pic| pic.paintable())
+                    .is_some_and(|p| p.intrinsic_width() > p.intrinsic_height())
+            }),
+            "Expected landscape preview paintable (width > height)"
+        );
+        orient_row.set_selected(1); // Portrait
+        assert!(
+            pump_until(5000, || {
+                find_widget::<gtk::Picture>(root)
+                    .and_then(|pic| pic.paintable())
+                    .is_some_and(|p| p.intrinsic_width() < p.intrinsic_height())
+            }),
+            "Expected portrait preview paintable (width < height)"
+        );
+        orient_row.set_selected(0); // Auto
+        pump_events(60);
 
         borderless_row.set_active(true);
         pump_events(80);

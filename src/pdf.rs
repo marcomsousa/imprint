@@ -89,7 +89,6 @@ unsafe extern "C" {
     ) -> c_int;
     fn imprint_pdf_close(doc: *mut ImprintPdfDoc);
     fn imprint_pdf_page_count(doc: *const ImprintPdfDoc) -> c_int;
-    #[cfg(test)]
     fn imprint_pdf_page_size(
         doc: *const ImprintPdfDoc,
         page_index: c_int,
@@ -208,7 +207,6 @@ impl PdfDocument {
         usize::try_from(n).unwrap_or(0)
     }
 
-    #[cfg(test)]
     pub fn page_size_pts(&self, page_index: usize) -> Option<(f64, f64)> {
         let mut w: c_double = 0.0;
         let mut h: c_double = 0.0;
@@ -219,6 +217,30 @@ impl PdfDocument {
             Some((w, h))
         } else {
             None
+        }
+    }
+
+    /// Returns whether the composed logical sheet should be oriented landscape.
+    /// Must stay identical to the sheet orientation rule in `csrc/pdf_shim.c`.
+    pub fn logical_sheet_is_landscape(
+        &self,
+        page_indices: &[usize],
+        opts: &PrintJobOptions,
+    ) -> bool {
+        match opts.orientation {
+            PageOrientation::Landscape => true,
+            PageOrientation::Portrait => false,
+            PageOrientation::Auto => {
+                let pdf0_is_landscape = page_indices
+                    .first()
+                    .and_then(|&idx| self.page_size_pts(idx))
+                    .is_some_and(|(w, h)| w > h);
+                if opts.pages_per_sheet == PagesPerSheet::Two {
+                    !pdf0_is_landscape
+                } else {
+                    pdf0_is_landscape
+                }
+            }
         }
     }
 
@@ -337,8 +359,27 @@ impl PdfDocument {
         max_dim_px: u32,
         opts: &PrintJobOptions,
     ) -> Result<RenderedPage, CupsError> {
-        let w_pts = (sheet_width_mm100.max(1000) as f64) * 72.0 / 2540.0;
-        let h_pts = (sheet_length_mm100.max(1000) as f64) * 72.0 / 2540.0;
+        let phys_w = sheet_width_mm100.max(1000);
+        let phys_h = sheet_length_mm100.max(1000);
+        let want_landscape = self.logical_sheet_is_landscape(page_indices, opts);
+        let (eff_w_mm100, eff_h_mm100, eff_margins) =
+            if phys_w != phys_h && want_landscape != (phys_w > phys_h) {
+                (
+                    phys_h,
+                    phys_w,
+                    PageMarginsMm100 {
+                        top: margins.left,
+                        bottom: margins.right,
+                        left: margins.bottom,
+                        right: margins.top,
+                    },
+                )
+            } else {
+                (phys_w, phys_h, margins)
+            };
+
+        let w_pts = (eff_w_mm100 as f64) * 72.0 / 2540.0;
+        let h_pts = (eff_h_mm100 as f64) * 72.0 / 2540.0;
         let dpi = (max_dim_px as f64 * 72.0 / w_pts.max(h_pts)).clamp(36.0, 300.0);
         let width_px = ((w_pts * dpi) / 72.0).round().max(1.0) as u32;
         let height_px = ((h_pts * dpi) / 72.0).round().max(1.0) as u32;
@@ -352,7 +393,7 @@ impl PdfDocument {
             dpi,
             opts.orientation,
             opts.scaling,
-            margins,
+            eff_margins,
             false,
             opts.is_monochrome(),
         )
@@ -1611,7 +1652,8 @@ mod tests {
         assert!(bl.2 > 200 && bl.0 < 80); // blue
         assert!(br4.0 > 200 && br4.1 > 180 && br4.2 < 80); // yellow
 
-        // 2-up on portrait stacks vertically (page 1 top, page 2 bottom)
+        // 2-up + Auto on portrait PDF composes a landscape logical sheet (page 1 left, page 2 right)
+        // and rotates -90 deg CCW onto the physical portrait buffer (page 1 bottom, page 2 top).
         let two_up = doc
             .render_sheet(
                 &[0, 1],
@@ -1629,9 +1671,295 @@ mod tests {
             .unwrap();
         let top = pixel_rgb(&two_up, 100, 70);
         let bot = pixel_rgb(&two_up, 100, 212);
-        assert!(top.0 > 200 && top.1 < 80); // red
-        assert!(bot.1 > 180 && bot.0 < 80); // green
+        assert!(bot.0 > 200 && bot.1 < 80); // page 1 (red) at physical bottom
+        assert!(top.1 > 180 && top.0 < 80); // page 2 (green) at physical top
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    fn create_quadrant_pdf(path: &Path, page_sizes: &[(u32, u32)]) {
+        use std::fmt::Write as _;
+
+        let mut objs: Vec<Vec<u8>> = Vec::new();
+        let mut kids = String::new();
+        for i in 0..page_sizes.len() {
+            let _ = write!(kids, "{} 0 R ", 3 + i * 2);
+        }
+        objs.push(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_vec());
+        objs.push(
+            format!(
+                "2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {} >>\nendobj\n",
+                page_sizes.len()
+            )
+            .into_bytes(),
+        );
+        for (i, &(w, h)) in page_sizes.iter().enumerate() {
+            let pid = 3 + i * 2;
+            let cid = pid + 1;
+            let hw = w / 2;
+            let hh = h / 2;
+            objs.push(
+                format!(
+                    "{pid} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Contents {cid} 0 R >>\nendobj\n"
+                )
+                .into_bytes(),
+            );
+            // PDF origin is bottom-left (y up):
+            // TL=red, TR=green, BL=blue, BR=yellow
+            let stream = format!(
+                "1.0 0.0 0.0 rg 0 {hh} {hw} {hh} re f \
+                 0.0 1.0 0.0 rg {hw} {hh} {hw} {hh} re f \
+                 0.0 0.0 1.0 rg 0 0 {hw} {hh} re f \
+                 1.0 1.0 0.0 rg {hw} 0 {hw} {hh} re f\n"
+            );
+            objs.push(
+                format!(
+                    "{cid} 0 obj\n<< /Length {} >>\nstream\n{stream}endstream\nendobj\n",
+                    stream.len()
+                )
+                .into_bytes(),
+            );
+        }
+        let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
+        let mut offsets = vec![0usize];
+        for obj in &objs {
+            offsets.push(out.len());
+            out.extend_from_slice(obj);
+        }
+        let xref_pos = out.len();
+        append_pdf_xref(&mut out, objs.len() + 1, &offsets, xref_pos);
+        std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn test_landscape_sheet_orientation_and_margin_rotation() {
+        let pixel_rgb = |img: &RenderedPage, x: u32, y: u32| -> (u8, u8, u8) {
+            let off = (y as usize) * (img.stride as usize) + (x as usize) * 4;
+            (img.data[off + 2], img.data[off + 1], img.data[off])
+        };
+        let is_white = |c: (u8, u8, u8)| c.0 >= 245 && c.1 >= 245 && c.2 >= 245;
+        let is_red = |c: (u8, u8, u8)| c.0 >= 200 && c.1 <= 55 && c.2 <= 55;
+        let is_green = |c: (u8, u8, u8)| c.0 <= 55 && c.1 >= 200 && c.2 <= 55;
+        let is_blue = |c: (u8, u8, u8)| c.0 <= 55 && c.1 <= 55 && c.2 >= 200;
+        let is_yellow = |c: (u8, u8, u8)| c.0 >= 200 && c.1 >= 200 && c.2 <= 55;
+
+        let portrait_pdf =
+            std::env::temp_dir().join(format!("imprint-orient-p-{}.pdf", std::process::id()));
+        let landscape_pdf =
+            std::env::temp_dir().join(format!("imprint-orient-l-{}.pdf", std::process::id()));
+        create_quadrant_pdf(&portrait_pdf, &[(595, 842), (595, 842)]);
+        create_quadrant_pdf(&landscape_pdf, &[(842, 595), (842, 595)]);
+
+        let doc_p = PdfDocument::open(&portrait_pdf).unwrap();
+        let doc_l = PdfDocument::open(&landscape_pdf).unwrap();
+
+        // 1. Portrait PDF + Portrait -> portrait sheet, upright quadrants
+        let opts_port = PrintJobOptions {
+            orientation: PageOrientation::Portrait,
+            color_mode: Some("color".to_string()),
+            ..PrintJobOptions::default()
+        };
+        let pv_p = doc_p
+            .render_preview_sheet(&[0], 21000, 29700, PageMarginsMm100::ZERO, 400, &opts_port)
+            .unwrap();
+        assert!(pv_p.width < pv_p.height);
+        assert!(is_red(pixel_rgb(&pv_p, pv_p.width / 4, pv_p.height / 4)));
+        assert!(is_green(pixel_rgb(&pv_p, (3 * pv_p.width) / 4, pv_p.height / 4)));
+        assert!(is_blue(pixel_rgb(&pv_p, pv_p.width / 4, (3 * pv_p.height) / 4)));
+        assert!(is_yellow(pixel_rgb(&pv_p, (3 * pv_p.width) / 4, (3 * pv_p.height) / 4)));
+
+        // 2. Portrait PDF + Landscape -> landscape A4 sheet with upright centered content
+        let opts_land = PrintJobOptions {
+            orientation: PageOrientation::Landscape,
+            color_mode: Some("color".to_string()),
+            ..PrintJobOptions::default()
+        };
+        let pv_pl = doc_p
+            .render_preview_sheet(&[0], 21000, 29700, PageMarginsMm100::ZERO, 400, &opts_land)
+            .unwrap();
+        assert!(pv_pl.width > pv_pl.height, "expected landscape preview sheet");
+        assert!(is_white(pixel_rgb(&pv_pl, 5, pv_pl.height / 2)), "left letterbox band");
+        assert!(is_white(pixel_rgb(&pv_pl, pv_pl.width - 6, pv_pl.height / 2)), "right letterbox band");
+        // Centered portrait content spans roughly x in [0.25*W, 0.75*W], upright
+        assert!(is_red(pixel_rgb(&pv_pl, (pv_pl.width * 3) / 8, pv_pl.height / 4)));
+        assert!(is_green(pixel_rgb(&pv_pl, (pv_pl.width * 5) / 8, pv_pl.height / 4)));
+        assert!(is_blue(pixel_rgb(&pv_pl, (pv_pl.width * 3) / 8, (3 * pv_pl.height) / 4)));
+        assert!(is_yellow(pixel_rgb(&pv_pl, (pv_pl.width * 5) / 8, (3 * pv_pl.height) / 4)));
+
+        // 3. Landscape PDF + Auto -> landscape sheet, filled edge-to-edge upright
+        let opts_auto = PrintJobOptions {
+            orientation: PageOrientation::Auto,
+            color_mode: Some("color".to_string()),
+            ..PrintJobOptions::default()
+        };
+        let pv_la = doc_l
+            .render_preview_sheet(&[0], 21000, 29700, PageMarginsMm100::ZERO, 400, &opts_auto)
+            .unwrap();
+        assert!(pv_la.width > pv_la.height);
+        assert!(is_red(pixel_rgb(&pv_la, 5, 5)));
+        assert!(is_green(pixel_rgb(&pv_la, pv_la.width - 6, 5)));
+        assert!(is_blue(pixel_rgb(&pv_la, 5, pv_la.height - 6)));
+        assert!(is_yellow(pixel_rgb(&pv_la, pv_la.width - 6, pv_la.height - 6)));
+
+        // 4. Portrait 2-page PDF + 2-up + Auto -> landscape sheet, side-by-side 2x1 upright
+        let opts_2up = PrintJobOptions {
+            orientation: PageOrientation::Auto,
+            pages_per_sheet: PagesPerSheet::Two,
+            color_mode: Some("color".to_string()),
+            ..PrintJobOptions::default()
+        };
+        let pv_p2 = doc_p
+            .render_preview_sheet(&[0, 1], 21000, 29700, PageMarginsMm100::ZERO, 400, &opts_2up)
+            .unwrap();
+        assert!(pv_p2.width > pv_p2.height, "2-up portrait should use landscape sheet");
+        // Left cell (page 1): TL=red, TR=green, BL=blue, BR=yellow
+        assert!(is_red(pixel_rgb(&pv_p2, pv_p2.width / 8, pv_p2.height / 4)));
+        assert!(is_green(pixel_rgb(&pv_p2, (3 * pv_p2.width) / 8, pv_p2.height / 4)));
+        assert!(is_blue(pixel_rgb(&pv_p2, pv_p2.width / 8, (3 * pv_p2.height) / 4)));
+        assert!(is_yellow(pixel_rgb(&pv_p2, (3 * pv_p2.width) / 8, (3 * pv_p2.height) / 4)));
+        // Right cell (page 2): TL=red, TR=green, BL=blue, BR=yellow
+        assert!(is_red(pixel_rgb(&pv_p2, (5 * pv_p2.width) / 8, pv_p2.height / 4)));
+        assert!(is_green(pixel_rgb(&pv_p2, (7 * pv_p2.width) / 8, pv_p2.height / 4)));
+        assert!(is_blue(pixel_rgb(&pv_p2, (5 * pv_p2.width) / 8, (3 * pv_p2.height) / 4)));
+        assert!(is_yellow(pixel_rgb(&pv_p2, (7 * pv_p2.width) / 8, (3 * pv_p2.height) / 4)));
+
+        // 5. Landscape 2-page PDF + 2-up + Auto -> portrait sheet, stacked 1x2 upright
+        let pv_l2 = doc_l
+            .render_preview_sheet(&[0, 1], 21000, 29700, PageMarginsMm100::ZERO, 400, &opts_2up)
+            .unwrap();
+        assert!(pv_l2.width < pv_l2.height, "2-up landscape should use portrait sheet");
+        // Top cell (page 1)
+        assert!(is_red(pixel_rgb(&pv_l2, pv_l2.width / 4, pv_l2.height / 8)));
+        assert!(is_green(pixel_rgb(&pv_l2, (3 * pv_l2.width) / 4, pv_l2.height / 8)));
+        assert!(is_blue(pixel_rgb(&pv_l2, pv_l2.width / 4, (3 * pv_l2.height) / 8)));
+        assert!(is_yellow(pixel_rgb(&pv_l2, (3 * pv_l2.width) / 4, (3 * pv_l2.height) / 8)));
+        // Bottom cell (page 2)
+        assert!(is_red(pixel_rgb(&pv_l2, pv_l2.width / 4, (5 * pv_l2.height) / 8)));
+        assert!(is_green(pixel_rgb(&pv_l2, (3 * pv_l2.width) / 4, (5 * pv_l2.height) / 8)));
+        assert!(is_blue(pixel_rgb(&pv_l2, pv_l2.width / 4, (7 * pv_l2.height) / 8)));
+        assert!(is_yellow(pixel_rgb(&pv_l2, (3 * pv_l2.width) / 4, (7 * pv_l2.height) / 8)));
+
+        // 6. Asymmetric hardware margins on Landscape physical portrait raster vs Landscape preview
+        // match 1:1 under -90 deg CCW rotation.
+        let asym = PageMarginsMm100 {
+            top: 200,
+            bottom: 1200,
+            left: 2500,
+            right: 600,
+        };
+        let opts_land_fill = PrintJobOptions {
+            orientation: PageOrientation::Landscape,
+            scaling: PageScaling::FillPage,
+            color_mode: Some("color".to_string()),
+            ..PrintJobOptions::default()
+        };
+        let pv_asym = doc_l
+            .render_preview_sheet(&[0], 21000, 29700, asym, 283, &opts_land_fill)
+            .unwrap();
+        let ras_asym = doc_l
+            .render_sheet(
+                &[0],
+                PagesPerSheet::One,
+                pv_asym.height,
+                pv_asym.width,
+                pv_asym.height as f64 * 25.4 / 210.0,
+                pv_asym.width as f64 * 25.4 / 297.0,
+                PageOrientation::Landscape,
+                PageScaling::FillPage,
+                asym,
+                true,
+                false,
+            )
+            .unwrap();
+        assert_eq!(pv_asym.width, ras_asym.height);
+        assert_eq!(pv_asym.height, ras_asym.width);
+
+        let w_l = pv_asym.width;
+        let h_l = pv_asym.height;
+        // Compare white/inked margins on all four sides under (x_P, y_P) = (y_L, h_P - 1 - x_L)
+        let first_ink = |mut sample: Box<dyn FnMut(u32) -> (u8, u8, u8)>, len: u32| -> u32 {
+            (0..len).find(|&i| !is_white(sample(i))).unwrap_or(len)
+        };
+        let pv_top = first_ink(Box::new(|i| pixel_rgb(&pv_asym, w_l / 2, i)), h_l);
+        let pv_bot = first_ink(Box::new(|i| pixel_rgb(&pv_asym, w_l / 2, h_l - 1 - i)), h_l);
+        let pv_left = first_ink(Box::new(|i| pixel_rgb(&pv_asym, i, h_l / 2)), w_l);
+        let pv_right = first_ink(Box::new(|i| pixel_rgb(&pv_asym, w_l - 1 - i, h_l / 2)), w_l);
+
+        let ras_left = first_ink(Box::new(|i| pixel_rgb(&ras_asym, i, ras_asym.height / 2)), ras_asym.width);
+        let ras_right = first_ink(Box::new(|i| pixel_rgb(&ras_asym, ras_asym.width - 1 - i, ras_asym.height / 2)), ras_asym.width);
+        let ras_bot = first_ink(Box::new(|i| pixel_rgb(&ras_asym, ras_asym.width / 2, ras_asym.height - 1 - i)), ras_asym.height);
+        let ras_top = first_ink(Box::new(|i| pixel_rgb(&ras_asym, ras_asym.width / 2, i)), ras_asym.height);
+
+        assert!((pv_top as i32 - ras_left as i32).abs() <= 1, "pv_top={pv_top} ras_left={ras_left}");
+        assert!((pv_bot as i32 - ras_right as i32).abs() <= 1, "pv_bot={pv_bot} ras_right={ras_right}");
+        assert!((pv_left as i32 - ras_bot as i32).abs() <= 1, "pv_left={pv_left} ras_bot={ras_bot}");
+        assert!((pv_right as i32 - ras_top as i32).abs() <= 1, "pv_right={pv_right} ras_top={ras_top}");
+        assert!(pv_top > pv_bot + 10, "expected rotated left(25mm) > right(6mm)");
+        assert!(pv_left > pv_right + 5, "expected rotated bottom(12mm) > top(2mm)");
+
+        // Verify anisotropic DPI (600x300 scaled down to 48x24) preserves exact -90 deg orientation
+        let ras_aniso = doc_l
+            .render_sheet(
+                &[0],
+                PagesPerSheet::One,
+                397,
+                281,
+                48.0,
+                24.0,
+                PageOrientation::Landscape,
+                PageScaling::FillPage,
+                PageMarginsMm100::ZERO,
+                true,
+                false,
+            )
+            .unwrap();
+        // Phys sheet is 397/48=8.27in (210mm) wide x 281/24=11.71in (297mm) tall -> portrait!
+        // Under -90 deg CCW: logical TL(red)->phys BL, TR(green)->phys TL, BL(blue)->phys BR, BR(yellow)->phys TR
+        assert!(is_green(pixel_rgb(&ras_aniso, 20, 20)), "phys TL should be logical TR (green)");
+        assert!(is_yellow(pixel_rgb(&ras_aniso, 377, 20)), "phys TR should be logical BR (yellow)");
+        assert!(is_red(pixel_rgb(&ras_aniso, 20, 261)), "phys BL should be logical TL (red)");
+        assert!(is_blue(pixel_rgb(&ras_aniso, 377, 261)), "phys BR should be logical BL (blue)");
+
+        // 7. Square media (12700x12700 / 5x5in) + Landscape + asymmetric margins:
+        // Neither preview nor physical raster should rotate; margins and quadrants stay upright 1:1.
+        let pv_sq = doc_l
+            .render_preview_sheet(&[0], 12700, 12700, asym, 283, &opts_land_fill)
+            .unwrap();
+        assert_eq!(pv_sq.width, pv_sq.height);
+        let sq_dpi = pv_sq.width as f64 * 25.4 / 127.0;
+        let ras_sq = doc_l
+            .render_sheet(
+                &[0],
+                PagesPerSheet::One,
+                pv_sq.width,
+                pv_sq.height,
+                sq_dpi,
+                sq_dpi,
+                PageOrientation::Landscape,
+                PageScaling::FillPage,
+                asym,
+                true,
+                false,
+            )
+            .unwrap();
+        let sq = pv_sq.width;
+        let sq_pv_top = first_ink(Box::new(|i| pixel_rgb(&pv_sq, sq / 2, i)), sq);
+        let sq_pv_bot = first_ink(Box::new(|i| pixel_rgb(&pv_sq, sq / 2, sq - 1 - i)), sq);
+        let sq_pv_left = first_ink(Box::new(|i| pixel_rgb(&pv_sq, i, sq / 2)), sq);
+        let sq_pv_right = first_ink(Box::new(|i| pixel_rgb(&pv_sq, sq - 1 - i, sq / 2)), sq);
+        let sq_ras_top = first_ink(Box::new(|i| pixel_rgb(&ras_sq, sq / 2, i)), sq);
+        let sq_ras_bot = first_ink(Box::new(|i| pixel_rgb(&ras_sq, sq / 2, sq - 1 - i)), sq);
+        let sq_ras_left = first_ink(Box::new(|i| pixel_rgb(&ras_sq, i, sq / 2)), sq);
+        let sq_ras_right = first_ink(Box::new(|i| pixel_rgb(&ras_sq, sq - 1 - i, sq / 2)), sq);
+        assert_eq!((sq_pv_top, sq_pv_bot, sq_pv_left, sq_pv_right), (sq_ras_top, sq_ras_bot, sq_ras_left, sq_ras_right));
+        assert!(sq_pv_left > sq_pv_right + 10, "square media must keep left(25mm) > right(6mm)");
+        assert!(sq_pv_bot > sq_pv_top + 10, "square media must keep bottom(12mm) > top(2mm)");
+        assert!(is_red(pixel_rgb(&pv_sq, sq / 3, sq / 3)), "square preview TL should stay red");
+        assert!(is_green(pixel_rgb(&pv_sq, (2 * sq) / 3, sq / 3)), "square preview TR should stay green");
+        assert!(is_blue(pixel_rgb(&pv_sq, sq / 3, (2 * sq) / 3)), "square preview BL should stay blue");
+        assert!(is_yellow(pixel_rgb(&pv_sq, (2 * sq) / 3, (2 * sq) / 3)), "square preview BR should stay yellow");
+
+        let _ = std::fs::remove_file(&portrait_pdf);
+        let _ = std::fs::remove_file(&landscape_pdf);
     }
 }

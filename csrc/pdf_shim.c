@@ -184,37 +184,78 @@ int imprint_pdf_render_sheet(
     *out_data = NULL;
     *out_stride = 0;
 
-    double sheet_pts_w = ((double)target_width_px * 72.0) / xdpi;
-    double sheet_pts_h = ((double)target_height_px * 72.0) / ydpi;
-    if (!isfinite(sheet_pts_w) || !isfinite(sheet_pts_h) ||
-        sheet_pts_w <= 0.0 || sheet_pts_h <= 0.0) {
+    double phys_pts_w = ((double)target_width_px * 72.0) / xdpi;
+    double phys_pts_h = ((double)target_height_px * 72.0) / ydpi;
+    if (!isfinite(phys_pts_w) || !isfinite(phys_pts_h) ||
+        phys_pts_w <= 0.0 || phys_pts_h <= 0.0) {
         set_pdf_err(err_buf, err_buf_len, "Invalid PDF sheet dimensions");
         return IMPRINT_PDF_ERR;
     }
 
-    double m_top = 0.0;
-    double m_bottom = 0.0;
-    double m_left = 0.0;
-    double m_right = 0.0;
-    if (margins) {
-        m_top = clamped_margin_pts(margins->margin_top_mm100);
-        m_bottom = clamped_margin_pts(margins->margin_bottom_mm100);
-        m_left = clamped_margin_pts(margins->margin_left_mm100);
-        m_right = clamped_margin_pts(margins->margin_right_mm100);
-        if (m_left + m_right >= 0.8 * sheet_pts_w) {
-            m_left = 0.0;
-            m_right = 0.0;
-        }
-        if (m_top + m_bottom >= 0.8 * sheet_pts_h) {
-            m_top = 0.0;
-            m_bottom = 0.0;
+    int total_pages = poppler_document_get_n_pages(doc->poppler);
+    size_t capacity = (size_t)pages_per_sheet;
+    size_t render_count = num_pages < capacity ? num_pages : capacity;
+
+    for (size_t i = 0; i < render_count; i++) {
+        if (page_indices[i] < 0 || page_indices[i] >= total_pages) {
+            set_pdf_err(err_buf, err_buf_len, "PDF page index is out of range");
+            return IMPRINT_PDF_ERR;
         }
     }
 
-    double box_x = m_left;
-    double box_y = m_top;
-    double box_w = sheet_pts_w - m_left - m_right;
-    double box_h = sheet_pts_h - m_top - m_bottom;
+    int logical_is_landscape = 0;
+    if (orientation == IMPRINT_ORIENT_LANDSCAPE) {
+        logical_is_landscape = 1;
+    } else if (orientation == IMPRINT_ORIENT_PORTRAIT) {
+        logical_is_landscape = 0;
+    } else {
+        double pdf0_w = 0.0;
+        double pdf0_h = 0.0;
+        if (render_count > 0) {
+            PopplerPage *first_page = poppler_document_get_page(doc->poppler, page_indices[0]);
+            if (first_page) {
+                poppler_page_get_size(first_page, &pdf0_w, &pdf0_h);
+                g_object_unref(first_page);
+            }
+        }
+        int pdf0_is_landscape = (pdf0_w > pdf0_h) ? 1 : 0;
+        logical_is_landscape = (pages_per_sheet == 2) ? !pdf0_is_landscape : pdf0_is_landscape;
+    }
+
+    int is_square = (fabs(phys_pts_w - phys_pts_h) <= 0.5) ? 1 : 0;
+    int target_is_landscape = (phys_pts_w > phys_pts_h) ? 1 : 0;
+    int rotate_sheet = (!is_square && logical_is_landscape != target_is_landscape) ? 1 : 0;
+
+    double pm_top = 0.0;
+    double pm_bottom = 0.0;
+    double pm_left = 0.0;
+    double pm_right = 0.0;
+    if (margins) {
+        pm_top = clamped_margin_pts(margins->margin_top_mm100);
+        pm_bottom = clamped_margin_pts(margins->margin_bottom_mm100);
+        pm_left = clamped_margin_pts(margins->margin_left_mm100);
+        pm_right = clamped_margin_pts(margins->margin_right_mm100);
+        if (pm_left + pm_right >= 0.8 * phys_pts_w) {
+            pm_left = 0.0;
+            pm_right = 0.0;
+        }
+        if (pm_top + pm_bottom >= 0.8 * phys_pts_h) {
+            pm_top = 0.0;
+            pm_bottom = 0.0;
+        }
+    }
+
+    double logical_w = rotate_sheet ? phys_pts_h : phys_pts_w;
+    double logical_h = rotate_sheet ? phys_pts_w : phys_pts_h;
+    double lm_top = rotate_sheet ? pm_left : pm_top;
+    double lm_bottom = rotate_sheet ? pm_right : pm_bottom;
+    double lm_left = rotate_sheet ? pm_bottom : pm_left;
+    double lm_right = rotate_sheet ? pm_top : pm_right;
+
+    double box_x = lm_left;
+    double box_y = lm_top;
+    double box_w = logical_w - lm_left - lm_right;
+    double box_h = logical_h - lm_top - lm_bottom;
     if (box_w <= 0.0 || box_h <= 0.0) {
         set_pdf_err(err_buf, err_buf_len, "Invalid printable box dimensions");
         return IMPRINT_PDF_ERR;
@@ -245,17 +286,6 @@ int imprint_pdf_render_sheet(
         return IMPRINT_PDF_ERR;
     }
 
-    int total_pages = poppler_document_get_n_pages(doc->poppler);
-    size_t capacity = (size_t)cols * (size_t)rows;
-    size_t render_count = num_pages < capacity ? num_pages : capacity;
-
-    for (size_t i = 0; i < render_count; i++) {
-        if (page_indices[i] < 0 || page_indices[i] >= total_pages) {
-            set_pdf_err(err_buf, err_buf_len, "PDF page index is out of range");
-            return IMPRINT_PDF_ERR;
-        }
-    }
-
     cairo_surface_t *surface = cairo_image_surface_create(
         CAIRO_FORMAT_RGB24,
         (int)target_width_px,
@@ -282,6 +312,14 @@ int imprint_pdf_render_sheet(
     double px_per_pt_x = xdpi / 72.0;
     double px_per_pt_y = ydpi / 72.0;
 
+    /* Scale into isotropic logical points first so -90 deg CCW stays exact even when xdpi != ydpi. */
+    cairo_save(cr);
+    cairo_scale(cr, px_per_pt_x, px_per_pt_y);
+    if (rotate_sheet) {
+        cairo_translate(cr, 0.0, phys_pts_h);
+        cairo_rotate(cr, -M_PI * 0.5);
+    }
+
     for (size_t i = 0; i < render_count; i++) {
         int col = (int)(i % (size_t)cols);
         int row = (int)(i / (size_t)cols);
@@ -290,6 +328,7 @@ int imprint_pdf_render_sheet(
 
         PopplerPage *page = poppler_document_get_page(doc->poppler, page_indices[i]);
         if (!page) {
+            cairo_restore(cr);
             cairo_destroy(cr);
             cairo_surface_destroy(surface);
             set_pdf_err(err_buf, err_buf_len, "Failed to load PDF page");
@@ -299,25 +338,24 @@ int imprint_pdf_render_sheet(
         double pdf_w = 0.0;
         double pdf_h = 0.0;
         poppler_page_get_size(page, &pdf_w, &pdf_h);
-        if (pdf_w <= 0.0 || pdf_h <= 0.0) {
+        if (!isfinite(pdf_w) || !isfinite(pdf_h) || pdf_w <= 0.0 || pdf_h <= 0.0) {
             g_object_unref(page);
+            cairo_restore(cr);
             cairo_destroy(cr);
             cairo_surface_destroy(surface);
             set_pdf_err(err_buf, err_buf_len, "PDF page reports zero dimensions");
             return IMPRINT_PDF_ERR;
         }
 
-        int rotate_90 = 0;
-        if (orientation == IMPRINT_ORIENT_LANDSCAPE) {
-            rotate_90 = 1;
-        } else if (orientation == IMPRINT_ORIENT_AUTO) {
+        int page_rotate_90 = 0;
+        if (orientation == IMPRINT_ORIENT_AUTO) {
             int pdf_is_landscape = (pdf_w > pdf_h) ? 1 : 0;
             int cell_is_landscape = (cell_w > cell_h) ? 1 : 0;
-            rotate_90 = (pdf_is_landscape != cell_is_landscape) ? 1 : 0;
+            page_rotate_90 = (pdf_is_landscape != cell_is_landscape) ? 1 : 0;
         }
 
-        double eff_w = rotate_90 ? pdf_h : pdf_w;
-        double eff_h = rotate_90 ? pdf_w : pdf_h;
+        double eff_w = page_rotate_90 ? pdf_h : pdf_w;
+        double eff_h = page_rotate_90 ? pdf_w : pdf_h;
 
         double scale = 1.0;
         if (scaling == IMPRINT_SCALE_ACTUAL) {
@@ -329,22 +367,12 @@ int imprint_pdf_render_sheet(
         }
 
         cairo_save(cr);
-        cairo_rectangle(
-            cr,
-            cx * px_per_pt_x,
-            cy * px_per_pt_y,
-            cell_w * px_per_pt_x,
-            cell_h * px_per_pt_y
-        );
+        cairo_rectangle(cr, cx, cy, cell_w, cell_h);
         cairo_clip(cr);
 
-        cairo_translate(
-            cr,
-            (cx + cell_w * 0.5) * px_per_pt_x,
-            (cy + cell_h * 0.5) * px_per_pt_y
-        );
-        cairo_scale(cr, px_per_pt_x * scale, px_per_pt_y * scale);
-        if (rotate_90) {
+        cairo_translate(cr, cx + cell_w * 0.5, cy + cell_h * 0.5);
+        cairo_scale(cr, scale, scale);
+        if (page_rotate_90) {
             cairo_rotate(cr, -M_PI * 0.5);
         }
         cairo_translate(cr, -pdf_w * 0.5, -pdf_h * 0.5);
@@ -360,12 +388,15 @@ int imprint_pdf_render_sheet(
 
         cairo_status_t cell_status = cairo_status(cr);
         if (cell_status != CAIRO_STATUS_SUCCESS) {
+            cairo_restore(cr);
             cairo_destroy(cr);
             cairo_surface_destroy(surface);
             set_pdf_err(err_buf, err_buf_len, cairo_status_to_string(cell_status));
             return IMPRINT_PDF_ERR;
         }
     }
+
+    cairo_restore(cr);
 
     cairo_surface_flush(surface);
     cairo_status_t status = cairo_status(cr);

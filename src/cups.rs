@@ -63,9 +63,16 @@ struct ImprintPrinterDetails {
     print_quality_default: *mut c_char,
     media_types: *mut c_char,
     media_type_default: *mut c_char,
+    media_sources: *mut c_char,
+    media_source_default: *mut c_char,
     media_supported: *mut c_char,
     media_ready: *mut c_char,
     media_default: *mut c_char,
+    margin_top_mm100: c_int,
+    margin_bottom_mm100: c_int,
+    margin_left_mm100: c_int,
+    margin_right_mm100: c_int,
+    supports_borderless: c_int,
     pwg_raster_types: *mut c_char,
     copies_max: c_int,
     supports_create_job: c_int,
@@ -80,6 +87,8 @@ struct ImprintPrinterDetails {
 struct ImprintPrintOptions {
     media_name: *const c_char,
     media_type: *const c_char,
+    media_source: *const c_char,
+    borderless: c_int,
     color_mode: *const c_char,
     sides: *const c_char,
     print_quality: c_int,
@@ -408,9 +417,16 @@ pub struct PrinterDetails {
     pub print_quality_default: Option<String>,
     pub media_types: Option<String>,
     pub media_type_default: Option<String>,
+    pub media_sources: Option<String>,
+    pub media_source_default: Option<String>,
     pub media_supported: Option<String>,
     pub media_ready: Option<String>,
     pub media_default: Option<String>,
+    pub margin_top_mm100: Option<i32>,
+    pub margin_bottom_mm100: Option<i32>,
+    pub margin_left_mm100: Option<i32>,
+    pub margin_right_mm100: Option<i32>,
+    pub supports_borderless: bool,
     pub pwg_raster_types: Option<String>,
     pub copies_max: i32,
     pub supports_create_job: bool,
@@ -484,6 +500,101 @@ impl PageScaling {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PageMarginsMm100 {
+    pub top: i32,
+    pub bottom: i32,
+    pub left: i32,
+    pub right: i32,
+}
+
+impl PageMarginsMm100 {
+    pub const ZERO: Self = Self {
+        top: 0,
+        bottom: 0,
+        left: 0,
+        right: 0,
+    };
+
+    pub fn is_zero(self) -> bool {
+        self.top == 0 && self.bottom == 0 && self.left == 0 && self.right == 0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PagesPerSheet {
+    #[default]
+    One,
+    Two,
+    Four,
+}
+
+impl PagesPerSheet {
+    pub fn count(self) -> usize {
+        match self {
+            Self::One => 1,
+            Self::Two => 2,
+            Self::Four => 4,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::One => "1 Page per Sheet",
+            Self::Two => "2 Pages per Sheet",
+            Self::Four => "4 Pages per Sheet",
+        }
+    }
+
+    pub fn ui_label(self) -> String {
+        i18n::tr(self.label())
+    }
+
+    pub fn from_keyword(s: &str) -> Result<Self, CupsError> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "1" | "1-up" => Ok(Self::One),
+            "2" | "2-up" => Ok(Self::Two),
+            "4" | "4-up" => Ok(Self::Four),
+            other => Err(CupsError {
+                message: format!("Invalid pages-per-sheet value '{other}' (expected 1, 2, or 4)"),
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PageSubset {
+    #[default]
+    All,
+    Odd,
+    Even,
+}
+
+impl PageSubset {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All Pages",
+            Self::Odd => "Odd Pages Only",
+            Self::Even => "Even Pages Only",
+        }
+    }
+
+    pub fn ui_label(self) -> String {
+        i18n::tr(self.label())
+    }
+
+    pub fn from_keyword(s: &str) -> Result<Self, CupsError> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "all" => Ok(Self::All),
+            "odd" => Ok(Self::Odd),
+            "even" => Ok(Self::Even),
+            other => Err(CupsError {
+                message: format!("Invalid page set '{other}' (expected all, odd, or even)"),
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaChoice {
     pub keyword: String,
@@ -500,10 +611,15 @@ pub struct PrintJobOptions {
     pub sides: Option<String>,
     pub media: Option<String>,
     pub media_type: Option<String>,
+    pub media_source: Option<String>,
+    pub borderless: bool,
     pub print_quality: Option<String>,
     pub resolution_dpi: Option<i32>,
     pub orientation: PageOrientation,
     pub scaling: PageScaling,
+    pub pages_per_sheet: PagesPerSheet,
+    pub page_subset: PageSubset,
+    pub reverse_order: bool,
     pub page_range: String,
     pub orientation_requested: Option<i32>,
     pub print_scaling: Option<String>,
@@ -518,10 +634,15 @@ impl Default for PrintJobOptions {
             sides: Some("one-sided".to_string()),
             media: None,
             media_type: None,
+            media_source: None,
+            borderless: false,
             print_quality: Some("normal".to_string()),
             resolution_dpi: None,
             orientation: PageOrientation::Auto,
             scaling: PageScaling::FitToPage,
+            pages_per_sheet: PagesPerSheet::One,
+            page_subset: PageSubset::All,
+            reverse_order: false,
             page_range: String::new(),
             orientation_requested: None,
             print_scaling: None,
@@ -586,6 +707,20 @@ impl PrintJobOptions {
                     .cloned()
             });
 
+        let media_sources = details.supported_media_sources();
+        let media_source = details
+            .media_source_default
+            .clone()
+            .filter(|def| media_sources.iter().any(|s| s.eq_ignore_ascii_case(def)))
+            .or_else(|| {
+                media_sources
+                    .iter()
+                    .find(|s| s.eq_ignore_ascii_case("auto"))
+                    .or_else(|| media_sources.iter().find(|s| s.eq_ignore_ascii_case("main")))
+                    .or_else(|| media_sources.first())
+                    .cloned()
+            });
+
         let qualities = details.supported_qualities();
         let print_quality = details
             .print_quality_default
@@ -614,15 +749,30 @@ impl PrintJobOptions {
             sides,
             media,
             media_type,
+            media_source,
+            borderless: false,
             print_quality,
             resolution_dpi,
             orientation: PageOrientation::Auto,
             scaling: PageScaling::FitToPage,
+            pages_per_sheet: PagesPerSheet::One,
+            page_subset: PageSubset::All,
+            reverse_order: false,
             page_range: String::new(),
             orientation_requested: None,
             print_scaling: None,
             page_ranges: Vec::new(),
         }
+    }
+
+    pub fn requires_raster_imposition(&self) -> bool {
+        self.pages_per_sheet != PagesPerSheet::One
+            || self.page_subset != PageSubset::All
+            || self.reverse_order
+    }
+
+    pub fn imposed_side_count(&self, selected_pages: usize) -> usize {
+        selected_pages.div_ceil(self.pages_per_sheet.count())
     }
 
     pub fn is_duplex(&self) -> bool {
@@ -852,9 +1002,17 @@ pub fn probe_printer(
         print_quality_default: unsafe { ptr_to_opt_string(raw.print_quality_default) },
         media_types: unsafe { ptr_to_opt_string(raw.media_types) },
         media_type_default: unsafe { ptr_to_opt_string(raw.media_type_default) },
+        media_sources: unsafe { ptr_to_opt_string(raw.media_sources) },
+        media_source_default: unsafe { ptr_to_opt_string(raw.media_source_default) },
         media_supported: unsafe { ptr_to_opt_string(raw.media_supported) },
         media_ready: unsafe { ptr_to_opt_string(raw.media_ready) },
         media_default: unsafe { ptr_to_opt_string(raw.media_default) },
+        margin_top_mm100: (raw.margin_top_mm100 >= 0).then_some(raw.margin_top_mm100 as i32),
+        margin_bottom_mm100: (raw.margin_bottom_mm100 >= 0)
+            .then_some(raw.margin_bottom_mm100 as i32),
+        margin_left_mm100: (raw.margin_left_mm100 >= 0).then_some(raw.margin_left_mm100 as i32),
+        margin_right_mm100: (raw.margin_right_mm100 >= 0).then_some(raw.margin_right_mm100 as i32),
+        supports_borderless: raw.supports_borderless != 0,
         pwg_raster_types: unsafe { ptr_to_opt_string(raw.pwg_raster_types) },
         copies_max: raw.copies_max.max(1),
         supports_create_job: raw.supports_create_job != 0,
@@ -981,6 +1139,7 @@ impl OwnedCRasterConfig {
 struct OwnedCPrintOptions {
     _media_name: Option<CString>,
     _media_type: Option<CString>,
+    _media_source: Option<CString>,
     _color_mode: Option<CString>,
     _sides: Option<CString>,
     _print_scaling: Option<CString>,
@@ -1002,6 +1161,7 @@ impl OwnedCPrintOptions {
 
         let media_name = opt_cstr(opts.media.as_deref(), "Media name")?;
         let media_type = opt_cstr(opts.media_type.as_deref(), "Media type")?;
+        let media_source = opt_cstr(opts.media_source.as_deref(), "Media source")?;
         let color_mode = opt_cstr(opts.color_mode.as_deref(), "Color mode")?;
         let sides = opt_cstr(opts.sides.as_deref(), "Sides")?;
         let print_scaling = opt_cstr(opts.print_scaling.as_deref(), "Print scaling")?;
@@ -1014,6 +1174,10 @@ impl OwnedCPrintOptions {
         let raw = ImprintPrintOptions {
             media_name: media_name.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             media_type: media_type.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            media_source: media_source
+                .as_ref()
+                .map_or(std::ptr::null(), |s| s.as_ptr()),
+            borderless: if opts.borderless { 1 } else { 0 },
             color_mode: color_mode.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             sides: sides.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             print_quality: opts.quality_ipp_code() as c_int,
@@ -1037,6 +1201,7 @@ impl OwnedCPrintOptions {
         Ok(Self {
             _media_name: media_name,
             _media_type: media_type,
+            _media_source: media_source,
             _color_mode: color_mode,
             _sides: sides,
             _print_scaling: print_scaling,
@@ -1934,6 +2099,82 @@ pub fn friendly_option_label(value: &str) -> String {
     }
 }
 
+pub fn friendly_media_source_label(value: &str) -> String {
+    friendly_media_source_label_inner(value, false)
+}
+
+pub fn friendly_media_source_ui_label(value: &str) -> String {
+    friendly_media_source_label_inner(value, true)
+}
+
+fn friendly_media_source_label_inner(value: &str, translate: bool) -> String {
+    let lower = value.trim().to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("tray-")
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
+        return if translate {
+            i18n::tr_fmt("Tray {n}", &[("n", rest)])
+        } else {
+            format!("Tray {rest}")
+        };
+    }
+    if let Some(rest) = lower.strip_prefix("roll-")
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
+        return if translate {
+            i18n::tr_fmt("Roll {n}", &[("n", rest)])
+        } else {
+            format!("Roll {rest}")
+        };
+    }
+
+    let known = match lower.as_str() {
+        "auto" => Some("Auto"),
+        "main" => Some("Main Tray"),
+        "alternate" => Some("Alternate Tray"),
+        "manual" => Some("Manual Feed"),
+        "photo" => Some("Photo Tray"),
+        "rear" => Some("Rear Feed"),
+        "top" => Some("Top Tray"),
+        "middle" => Some("Middle Tray"),
+        "bottom" => Some("Bottom Tray"),
+        "side" => Some("Side Tray"),
+        "left" => Some("Left Tray"),
+        "right" => Some("Right Tray"),
+        "center" => Some("Center Tray"),
+        "by-pass-tray" => Some("Bypass Tray"),
+        "large-capacity" => Some("Large Capacity Tray"),
+        "main-roll" => Some("Main Roll"),
+        "alternate-roll" => Some("Alternate Roll"),
+        "disc" => Some("Disc Tray"),
+        "hagaki" => Some("Hagaki Tray"),
+        "envelope" => Some("Envelope Feeder"),
+        _ => None,
+    };
+
+    if let Some(label) = known {
+        return if translate {
+            i18n::tr(label)
+        } else {
+            label.to_string()
+        };
+    }
+
+    lower
+        .split('-')
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(c) => format!("{}{}", c.to_ascii_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 impl PrinterDetails {
     pub fn supports_pdf_direct(&self) -> bool {
         self.document_formats.as_deref().is_some_and(|formats| {
@@ -1987,6 +2228,27 @@ impl PrinterDetails {
 
     pub fn supported_media_types(&self) -> Vec<String> {
         split_csv_unique(self.media_types.as_deref())
+    }
+
+    pub fn supported_media_sources(&self) -> Vec<String> {
+        split_csv_unique(self.media_sources.as_deref())
+    }
+
+    pub fn hardware_margins_mm100(&self) -> PageMarginsMm100 {
+        PageMarginsMm100 {
+            top: self.margin_top_mm100.unwrap_or(0).max(0),
+            bottom: self.margin_bottom_mm100.unwrap_or(0).max(0),
+            left: self.margin_left_mm100.unwrap_or(0).max(0),
+            right: self.margin_right_mm100.unwrap_or(0).max(0),
+        }
+    }
+
+    pub fn effective_margins_mm100(&self, borderless: bool) -> PageMarginsMm100 {
+        if borderless && self.supports_borderless {
+            PageMarginsMm100::ZERO
+        } else {
+            self.hardware_margins_mm100()
+        }
     }
 
     pub fn supported_dpis(&self) -> Vec<i32> {
@@ -2356,9 +2618,16 @@ mod tests {
             print_quality_default: Some("normal".to_string()),
             media_types: Some("stationery, photographic-glossy".to_string()),
             media_type_default: Some("stationery".to_string()),
+            media_sources: Some("main, photo, manual".to_string()),
+            media_source_default: Some("main".to_string()),
             media_supported: Some("iso_a4_210x297mm, na_letter_8.5x11in".to_string()),
             media_ready: Some("iso_a4_210x297mm".to_string()),
             media_default: Some("iso_a4_210x297mm".to_string()),
+            margin_top_mm100: Some(423),
+            margin_bottom_mm100: Some(423),
+            margin_left_mm100: Some(423),
+            margin_right_mm100: Some(423),
+            supports_borderless: true,
             pwg_raster_types: Some("srgb_8, sgray_8".to_string()),
             copies_max: 99,
             supports_create_job: true,
@@ -2408,9 +2677,16 @@ mod tests {
             print_quality_default: None,
             media_types: None,
             media_type_default: None,
+            media_sources: None,
+            media_source_default: None,
             media_supported: None,
             media_ready: None,
             media_default: None,
+            margin_top_mm100: None,
+            margin_bottom_mm100: None,
+            margin_left_mm100: None,
+            margin_right_mm100: None,
+            supports_borderless: false,
             pwg_raster_types: None,
             copies_max: 99,
             supports_create_job: true,
@@ -2530,9 +2806,16 @@ mod tests {
             print_quality_default: Some("normal".to_string()),
             media_types: Some("stationery".to_string()),
             media_type_default: Some("stationery".to_string()),
+            media_sources: None,
+            media_source_default: None,
             media_supported: Some("iso_a4_210x297mm, na_letter_8.5x11in".to_string()),
             media_ready: Some("iso_a4_210x297mm".to_string()),
             media_default: Some("iso_a4_210x297mm".to_string()),
+            margin_top_mm100: None,
+            margin_bottom_mm100: None,
+            margin_left_mm100: None,
+            margin_right_mm100: None,
+            supports_borderless: false,
             pwg_raster_types: Some("srgb_8, sgray_8".to_string()),
             copies_max: 99,
             supports_create_job: true,
@@ -2555,5 +2838,207 @@ mod tests {
         assert_eq!(mono_cfg.raster_type, "sgray_8");
         assert_eq!(mono_cfg.xdpi, 600);
         assert!(!mono_cfg.is_color);
+    }
+
+    #[test]
+    fn test_layout_types_and_imposition_helpers() {
+        assert_eq!(PagesPerSheet::default(), PagesPerSheet::One);
+        assert_eq!(PagesPerSheet::from_keyword("1").unwrap(), PagesPerSheet::One);
+        assert_eq!(PagesPerSheet::from_keyword("1-up").unwrap(), PagesPerSheet::One);
+        assert_eq!(PagesPerSheet::from_keyword("2").unwrap(), PagesPerSheet::Two);
+        assert_eq!(PagesPerSheet::from_keyword("2-up").unwrap(), PagesPerSheet::Two);
+        assert_eq!(PagesPerSheet::from_keyword("4").unwrap(), PagesPerSheet::Four);
+        assert_eq!(PagesPerSheet::from_keyword("4-up").unwrap(), PagesPerSheet::Four);
+        assert!(PagesPerSheet::from_keyword("8").is_err());
+
+        assert_eq!(PagesPerSheet::One.count(), 1);
+        assert_eq!(PagesPerSheet::Two.count(), 2);
+        assert_eq!(PagesPerSheet::Four.count(), 4);
+        assert_eq!(PagesPerSheet::One.label(), "1 Page per Sheet");
+        assert_eq!(PagesPerSheet::Two.label(), "2 Pages per Sheet");
+        assert_eq!(PagesPerSheet::Four.label(), "4 Pages per Sheet");
+
+        assert_eq!(PageSubset::default(), PageSubset::All);
+        assert_eq!(PageSubset::from_keyword("all").unwrap(), PageSubset::All);
+        assert_eq!(PageSubset::from_keyword("odd").unwrap(), PageSubset::Odd);
+        assert_eq!(PageSubset::from_keyword("even").unwrap(), PageSubset::Even);
+        assert!(PageSubset::from_keyword("prime").is_err());
+        assert_eq!(PageSubset::All.label(), "All Pages");
+        assert_eq!(PageSubset::Odd.label(), "Odd Pages Only");
+        assert_eq!(PageSubset::Even.label(), "Even Pages Only");
+
+        let mut opts = PrintJobOptions::default();
+        assert!(!opts.requires_raster_imposition());
+        assert_eq!(opts.imposed_side_count(0), 0);
+        assert_eq!(opts.imposed_side_count(5), 5);
+
+        opts.pages_per_sheet = PagesPerSheet::Two;
+        assert!(opts.requires_raster_imposition());
+        assert_eq!(opts.imposed_side_count(1), 1);
+        assert_eq!(opts.imposed_side_count(4), 2);
+        assert_eq!(opts.imposed_side_count(5), 3);
+
+        opts.pages_per_sheet = PagesPerSheet::Four;
+        assert_eq!(opts.imposed_side_count(4), 1);
+        assert_eq!(opts.imposed_side_count(5), 2);
+
+        opts.pages_per_sheet = PagesPerSheet::One;
+        opts.page_subset = PageSubset::Odd;
+        assert!(opts.requires_raster_imposition());
+
+        opts.page_subset = PageSubset::All;
+        opts.reverse_order = true;
+        assert!(opts.requires_raster_imposition());
+    }
+
+    #[test]
+    fn test_margins_borderless_clamping_and_media_source_defaults() {
+        assert!(PageMarginsMm100::ZERO.is_zero());
+        let nonzero = PageMarginsMm100 {
+            top: 423,
+            bottom: 423,
+            left: 340,
+            right: 340,
+        };
+        assert!(!nonzero.is_zero());
+
+        let mut details = PrinterDetails {
+            active_uri: "ipp://127.0.0.1:631/ipp/print".to_string(),
+            resolved_ip: "127.0.0.1".to_string(),
+            name: None,
+            make_and_model: None,
+            info: None,
+            location: None,
+            uuid: None,
+            firmware: None,
+            supply_info_uri: None,
+            more_info_uri: None,
+            state: PrinterState::Idle,
+            state_reasons: None,
+            color_mode_default: None,
+            document_formats: Some("image/pwg-raster".to_string()),
+            pwg_resolutions: None,
+            printer_resolutions: None,
+            urf_supported: None,
+            color_modes: None,
+            sides_supported: None,
+            sides_default: None,
+            print_qualities: None,
+            print_quality_default: None,
+            media_types: None,
+            media_type_default: None,
+            media_sources: Some("rear, main, photo, tray-2".to_string()),
+            media_source_default: Some("photo".to_string()),
+            media_supported: None,
+            media_ready: None,
+            media_default: None,
+            margin_top_mm100: Some(423),
+            margin_bottom_mm100: Some(423),
+            margin_left_mm100: Some(340),
+            margin_right_mm100: None,
+            supports_borderless: true,
+            pwg_raster_types: None,
+            copies_max: 99,
+            supports_create_job: true,
+            operations_supported: None,
+            identify_actions: None,
+            supports_identify_printer: false,
+            markers: Vec::new(),
+        };
+
+        assert_eq!(
+            details.supported_media_sources(),
+            vec!["rear", "main", "photo", "tray-2"]
+        );
+        assert_eq!(
+            details.hardware_margins_mm100(),
+            PageMarginsMm100 {
+                top: 423,
+                bottom: 423,
+                left: 340,
+                right: 0,
+            }
+        );
+        assert_eq!(
+            details.effective_margins_mm100(true),
+            PageMarginsMm100::ZERO
+        );
+        assert_eq!(
+            details.effective_margins_mm100(false),
+            details.hardware_margins_mm100()
+        );
+
+        details.supports_borderless = false;
+        assert_eq!(
+            details.effective_margins_mm100(true),
+            details.hardware_margins_mm100()
+        );
+
+        let opts = PrintJobOptions::from_printer_details(&details);
+        assert_eq!(opts.media_source.as_deref(), Some("photo"));
+        assert!(!opts.borderless);
+
+        // Fallback order: auto -> main -> first
+        details.media_source_default = Some("missing".to_string());
+        let opts_main = PrintJobOptions::from_printer_details(&details);
+        assert_eq!(opts_main.media_source.as_deref(), Some("main"));
+
+        details.media_sources = Some("rear, auto, main".to_string());
+        let opts_auto = PrintJobOptions::from_printer_details(&details);
+        assert_eq!(opts_auto.media_source.as_deref(), Some("auto"));
+
+        details.media_sources = Some("rear, photo".to_string());
+        let opts_first = PrintJobOptions::from_printer_details(&details);
+        assert_eq!(opts_first.media_source.as_deref(), Some("rear"));
+
+        // Verify OwnedCPrintOptions wires media_source and borderless cleanly
+        let mut c_opts_in = opts_first;
+        c_opts_in.borderless = true;
+        let owned = OwnedCPrintOptions::new(&c_opts_in).unwrap();
+        assert_eq!(owned.raw.borderless, 1);
+        assert!(!owned.raw.media_source.is_null());
+        let ms = unsafe { CStr::from_ptr(owned.raw.media_source) }
+            .to_str()
+            .unwrap();
+        assert_eq!(ms, "rear");
+    }
+
+    #[test]
+    fn test_friendly_media_source_labels() {
+        assert_eq!(friendly_media_source_label("auto"), "Auto");
+        assert_eq!(friendly_media_source_label("main"), "Main Tray");
+        assert_eq!(friendly_media_source_label("alternate"), "Alternate Tray");
+        assert_eq!(friendly_media_source_label("manual"), "Manual Feed");
+        assert_eq!(friendly_media_source_label("photo"), "Photo Tray");
+        assert_eq!(friendly_media_source_label("rear"), "Rear Feed");
+        assert_eq!(friendly_media_source_label("top"), "Top Tray");
+        assert_eq!(friendly_media_source_label("middle"), "Middle Tray");
+        assert_eq!(friendly_media_source_label("bottom"), "Bottom Tray");
+        assert_eq!(friendly_media_source_label("side"), "Side Tray");
+        assert_eq!(friendly_media_source_label("left"), "Left Tray");
+        assert_eq!(friendly_media_source_label("right"), "Right Tray");
+        assert_eq!(friendly_media_source_label("center"), "Center Tray");
+        assert_eq!(friendly_media_source_label("by-pass-tray"), "Bypass Tray");
+        assert_eq!(
+            friendly_media_source_label("large-capacity"),
+            "Large Capacity Tray"
+        );
+        assert_eq!(friendly_media_source_label("main-roll"), "Main Roll");
+        assert_eq!(
+            friendly_media_source_label("alternate-roll"),
+            "Alternate Roll"
+        );
+        assert_eq!(friendly_media_source_label("disc"), "Disc Tray");
+        assert_eq!(friendly_media_source_label("hagaki"), "Hagaki Tray");
+        assert_eq!(friendly_media_source_label("envelope"), "Envelope Feeder");
+        assert_eq!(friendly_media_source_label("tray-1"), "Tray 1");
+        assert_eq!(friendly_media_source_label("tray-12"), "Tray 12");
+        assert_eq!(friendly_media_source_label("roll-2"), "Roll 2");
+        assert_eq!(
+            friendly_media_source_label("custom-cassette"),
+            "Custom Cassette"
+        );
+        // Ensure media-type "envelope" still returns "Envelope" (no collision)
+        assert_eq!(friendly_option_label("envelope"), "Envelope");
     }
 }

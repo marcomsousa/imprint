@@ -53,6 +53,33 @@ void imprint_pdf_title(
     size_t buf_len
 );
 
+typedef struct {
+    int margin_top_mm100;
+    int margin_bottom_mm100;
+    int margin_left_mm100;
+    int margin_right_mm100;
+} ImprintPageMargins;
+
+int imprint_pdf_render_sheet(
+    const ImprintPdfDoc *doc,
+    const int *page_indices,
+    size_t num_pages,
+    int pages_per_sheet,       /* 1, 2, or 4 */
+    unsigned int target_width_px,
+    unsigned int target_height_px,
+    double xdpi,
+    double ydpi,
+    int orientation,
+    int scaling,
+    const ImprintPageMargins *margins, /* NULL = zero margins */
+    int for_printing,
+    int grayscale,
+    uint8_t **out_data,
+    int *out_stride,
+    char *err_buf,
+    size_t err_buf_len
+);
+
 int imprint_pdf_render_page(
     const ImprintPdfDoc *doc,
     int page_index,

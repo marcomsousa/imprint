@@ -640,3 +640,119 @@ msgid "{count} sheet"
 msgid_plural "{count} sheets"
 msgstr[0] "{count} feuille"
 msgstr[1] "{count} feuilles"
+
+msgid "Page Set"
+msgstr "Jeu de pages"
+
+msgid "Odd Pages Only"
+msgstr "Pages impaires uniquement"
+
+msgid "Even Pages Only"
+msgstr "Pages paires uniquement"
+
+msgid "Reverse Order"
+msgstr "Ordre inversé"
+
+msgid "Print pages from last to first"
+msgstr "Imprimer les pages de la dernière à la première"
+
+msgid "Paper Tray"
+msgstr "Bac à papier"
+
+msgid "Paper Trays"
+msgstr "Bacs à papier"
+
+msgid "Borderless"
+msgstr "Sans bordure"
+
+msgid "Print to the edge of the paper"
+msgstr "Imprimer jusqu’au bord du papier"
+
+msgid "Supported"
+msgstr "Pris en charge"
+
+msgid "Pages per Sheet"
+msgstr "Pages par feuille"
+
+msgid "1 Page per Sheet"
+msgstr "1 page par feuille"
+
+msgid "2 Pages per Sheet"
+msgstr "2 pages par feuille"
+
+msgid "4 Pages per Sheet"
+msgstr "4 pages par feuille"
+
+msgid "Sheet {pos} of {total} (PDF p. {pages})"
+msgstr "Feuille {pos} sur {total} (PDF p. {pages})"
+
+msgid "Print ({count} sheet)"
+msgid_plural "Print ({count} sheets)"
+msgstr[0] "Imprimer ({count} feuille)"
+msgstr[1] "Imprimer ({count} feuilles)"
+
+msgid "No pages match the selected filter."
+msgstr "Aucune page ne correspond au filtre sélectionné."
+
+msgid "Main Tray"
+msgstr "Bac principal"
+
+msgid "Alternate Tray"
+msgstr "Bac secondaire"
+
+msgid "Manual Feed"
+msgstr "Alimentation manuelle"
+
+msgid "Photo Tray"
+msgstr "Bac photo"
+
+msgid "Rear Feed"
+msgstr "Alimentation arrière"
+
+msgid "Top Tray"
+msgstr "Bac supérieur"
+
+msgid "Middle Tray"
+msgstr "Bac intermédiaire"
+
+msgid "Bottom Tray"
+msgstr "Bac inférieur"
+
+msgid "Side Tray"
+msgstr "Bac latéral"
+
+msgid "Left Tray"
+msgstr "Bac gauche"
+
+msgid "Right Tray"
+msgstr "Bac droit"
+
+msgid "Center Tray"
+msgstr "Bac central"
+
+msgid "Bypass Tray"
+msgstr "Bac auxiliaire"
+
+msgid "Large Capacity Tray"
+msgstr "Bac grande capacité"
+
+msgid "Main Roll"
+msgstr "Rouleau principal"
+
+msgid "Alternate Roll"
+msgstr "Rouleau secondaire"
+
+msgid "Disc Tray"
+msgstr "Bac à disque"
+
+msgid "Hagaki Tray"
+msgstr "Bac Hagaki"
+
+msgid "Envelope Feeder"
+msgstr "Chargeur d’enveloppes"
+
+msgid "Tray {n}"
+msgstr "Bac {n}"
+
+msgid "Roll {n}"
+msgstr "Rouleau {n}"

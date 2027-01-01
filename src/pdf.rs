@@ -34,8 +34,8 @@ impl From<PdfOpenError> for CupsError {
 }
 
 use crate::cups::{
-    self, CupsError, LiveRasterJob, PageOrientation, PageScaling, PrintJobOptions, PrintJobResult,
-    PrinterDetails, RasterConfig, RasterStream,
+    self, CupsError, LiveRasterJob, PageMarginsMm100, PageOrientation, PageScaling, PageSubset,
+    PagesPerSheet, PrintJobOptions, PrintJobResult, PrinterDetails, RasterConfig, RasterStream,
 };
 use crate::test_page::{self, RenderedPage};
 
@@ -70,6 +70,15 @@ impl From<PdfOpenError> for PdfPrintError {
 
 enum ImprintPdfDoc {}
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+struct CPageMargins {
+    margin_top_mm100: c_int,
+    margin_bottom_mm100: c_int,
+    margin_left_mm100: c_int,
+    margin_right_mm100: c_int,
+}
+
 unsafe extern "C" {
     fn imprint_pdf_open(
         path: *const c_char,
@@ -88,15 +97,18 @@ unsafe extern "C" {
         height_pts: *mut c_double,
     ) -> c_int;
     fn imprint_pdf_title(doc: *const ImprintPdfDoc, buf: *mut c_char, buf_len: usize);
-    fn imprint_pdf_render_page(
+    fn imprint_pdf_render_sheet(
         doc: *const ImprintPdfDoc,
-        page_index: c_int,
+        page_indices: *const c_int,
+        num_pages: usize,
+        pages_per_sheet: c_int,
         target_width_px: c_uint,
         target_height_px: c_uint,
         xdpi: c_double,
         ydpi: c_double,
         orientation: c_int,
         scaling: c_int,
+        margins: *const CPageMargins,
         for_printing: c_int,
         grayscale: c_int,
         out_data: *mut *mut u8,
@@ -221,21 +233,29 @@ impl PdfDocument {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn render_page(
+    pub fn render_sheet(
         &self,
-        page_index: usize,
+        page_indices: &[usize],
+        pages_per_sheet: PagesPerSheet,
         width_px: u32,
         height_px: u32,
         xdpi: f64,
         ydpi: f64,
         orientation: PageOrientation,
         scaling: PageScaling,
+        margins: PageMarginsMm100,
         for_printing: bool,
         grayscale: bool,
     ) -> Result<RenderedPage, CupsError> {
-        let idx = c_int::try_from(page_index).map_err(|_| CupsError {
-            message: "Page index out of range".to_string(),
-        })?;
+        let c_indices: Vec<c_int> = page_indices
+            .iter()
+            .map(|&idx| {
+                c_int::try_from(idx).map_err(|_| CupsError {
+                    message: "Page index out of range".to_string(),
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let nup = c_int::try_from(pages_per_sheet.count()).unwrap_or(1);
         let orient_code = match orientation {
             PageOrientation::Auto => 0,
             PageOrientation::Portrait => 1,
@@ -246,21 +266,40 @@ impl PdfDocument {
             PageScaling::ActualSize => 1,
             PageScaling::FillPage => 2,
         };
+        let c_margins = CPageMargins {
+            margin_top_mm100: margins.top,
+            margin_bottom_mm100: margins.bottom,
+            margin_left_mm100: margins.left,
+            margin_right_mm100: margins.right,
+        };
+        let margins_ptr = if margins.is_zero() {
+            std::ptr::null()
+        } else {
+            &c_margins
+        };
+        let indices_ptr = if c_indices.is_empty() {
+            std::ptr::null()
+        } else {
+            c_indices.as_ptr()
+        };
 
         let mut out_ptr: *mut u8 = std::ptr::null_mut();
         let mut out_stride: c_int = 0;
         let mut err_buf = vec![0u8; 512];
 
         let rc = unsafe {
-            imprint_pdf_render_page(
+            imprint_pdf_render_sheet(
                 self.ptr,
-                idx,
+                indices_ptr,
+                c_indices.len(),
+                nup,
                 width_px as c_uint,
                 height_px as c_uint,
                 xdpi as c_double,
                 ydpi as c_double,
                 orient_code,
                 scale_code,
+                margins_ptr,
                 if for_printing { 1 } else { 0 },
                 if grayscale { 1 } else { 0 },
                 &mut out_ptr,
@@ -274,7 +313,7 @@ impl PdfDocument {
             if !out_ptr.is_null() {
                 unsafe { imprint_free_buffer(out_ptr) };
             }
-            return Err(c_err_message(&err_buf, "Failed to render PDF page"));
+            return Err(c_err_message(&err_buf, "Failed to render PDF sheet"));
         }
 
         let total = (out_stride as usize).saturating_mul(height_px as usize);
@@ -289,11 +328,12 @@ impl PdfDocument {
         })
     }
 
-    pub fn render_preview_page(
+    pub fn render_preview_sheet(
         &self,
-        page_index: usize,
+        page_indices: &[usize],
         sheet_width_mm100: i32,
         sheet_length_mm100: i32,
+        margins: PageMarginsMm100,
         max_dim_px: u32,
         opts: &PrintJobOptions,
     ) -> Result<RenderedPage, CupsError> {
@@ -303,16 +343,64 @@ impl PdfDocument {
         let width_px = ((w_pts * dpi) / 72.0).round().max(1.0) as u32;
         let height_px = ((h_pts * dpi) / 72.0).round().max(1.0) as u32;
 
-        self.render_page(
-            page_index,
+        self.render_sheet(
+            page_indices,
+            opts.pages_per_sheet,
             width_px,
             height_px,
             dpi,
             dpi,
             opts.orientation,
             opts.scaling,
+            margins,
             false,
             opts.is_monochrome(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_page(
+        &self,
+        page_index: usize,
+        width_px: u32,
+        height_px: u32,
+        xdpi: f64,
+        ydpi: f64,
+        orientation: PageOrientation,
+        scaling: PageScaling,
+        for_printing: bool,
+        grayscale: bool,
+    ) -> Result<RenderedPage, CupsError> {
+        self.render_sheet(
+            &[page_index],
+            PagesPerSheet::One,
+            width_px,
+            height_px,
+            xdpi,
+            ydpi,
+            orientation,
+            scaling,
+            PageMarginsMm100::ZERO,
+            for_printing,
+            grayscale,
+        )
+    }
+
+    pub fn render_preview_page(
+        &self,
+        page_index: usize,
+        sheet_width_mm100: i32,
+        sheet_length_mm100: i32,
+        max_dim_px: u32,
+        opts: &PrintJobOptions,
+    ) -> Result<RenderedPage, CupsError> {
+        self.render_preview_sheet(
+            &[page_index],
+            sheet_width_mm100,
+            sheet_length_mm100,
+            PageMarginsMm100::ZERO,
+            max_dim_px,
+            opts,
         )
     }
 }
@@ -394,6 +482,50 @@ pub fn parse_page_range(spec: &str, total_pages: usize) -> Result<Vec<usize>, Cu
         });
     }
     Ok(pages)
+}
+
+/// Filters 0-based page indices by 1-based page parity.
+pub fn filter_page_subset(pages: &[usize], subset: PageSubset) -> Vec<usize> {
+    match subset {
+        PageSubset::All => pages.to_vec(),
+        PageSubset::Odd => pages
+            .iter()
+            .copied()
+            .filter(|idx| idx.is_multiple_of(2))
+            .collect(),
+        PageSubset::Even => pages
+            .iter()
+            .copied()
+            .filter(|idx| !idx.is_multiple_of(2))
+            .collect(),
+    }
+}
+
+/// Groups 0-based page indices into sheet sides of size `pages_per_sheet`.
+pub fn group_pages_into_sheets(pages: &[usize], pages_per_sheet: PagesPerSheet) -> Vec<Vec<usize>> {
+    let per_sheet = pages_per_sheet.count().max(1);
+    pages.chunks(per_sheet).map(|chunk| chunk.to_vec()).collect()
+}
+
+/// Builds the ordered list of imposed sheet sides (`Vec<Vec<usize>>` of 0-based page indices).
+///
+/// Pipeline: `parse_page_range` -> `filter_page_subset` -> `group_pages_into_sheets` -> reverse sheets if requested.
+pub fn build_print_sheets(
+    total_pages: usize,
+    opts: &PrintJobOptions,
+) -> Result<Vec<Vec<usize>>, CupsError> {
+    let ranged = parse_page_range(&opts.page_range, total_pages)?;
+    let filtered = filter_page_subset(&ranged, opts.page_subset);
+    if filtered.is_empty() {
+        return Err(CupsError {
+            message: "No pages match the selected filter.".to_string(),
+        });
+    }
+    let mut sheets = group_pages_into_sheets(&filtered, opts.pages_per_sheet);
+    if opts.reverse_order {
+        sheets.reverse();
+    }
+    Ok(sheets)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -487,8 +619,13 @@ pub fn print_pdf_document(
         })?;
         guard.page_count()
     };
-    let selected_pages = parse_page_range(&opts.page_range, total_doc_pages)?;
-    let pages_per_copy = selected_pages.len();
+    let sheets = build_print_sheets(total_doc_pages, opts)?;
+    let sides_per_copy = sheets.len();
+    let pages_printed: usize = sheets.iter().map(Vec::len).sum();
+    let effective_margins = details
+        .map(|d| d.effective_margins_mm100(opts.borderless))
+        .unwrap_or(PageMarginsMm100::ZERO);
+    let borderless = opts.borderless && details.is_none_or(|d| d.supports_borderless);
 
     let raster_res = match details {
         Some(d) => cups::build_raster_config_from_details(d, Some(opts)),
@@ -496,7 +633,7 @@ pub fn print_pdf_document(
     };
     let copies_requested = opts.copies.max(1);
     let printer_copies_max = details.map_or(99, |d| d.copies_max.max(1));
-    let total_sheets = opts.sheet_count(pages_per_copy);
+    let total_sheets = opts.sheet_count(sides_per_copy);
 
     match raster_res {
         Ok(cfg) => {
@@ -507,15 +644,16 @@ pub fn print_pdf_document(
                 1
             };
             let pad_odd_duplex_copy =
-                emulate_copies && opts.is_duplex() && (pages_per_copy % 2 == 1);
+                emulate_copies && opts.is_duplex() && !sides_per_copy.is_multiple_of(2);
             let blank_pages = if pad_odd_duplex_copy {
                 loop_copies.saturating_sub(1)
             } else {
                 0
             };
-            let total_raster_pages = pages_per_copy * loop_copies + blank_pages;
+            let total_raster_pages = sides_per_copy * loop_copies + blank_pages;
 
             let mut submit_opts = opts.clone();
+            submit_opts.borderless = borderless;
             if emulate_copies {
                 submit_opts.copies = 1;
             }
@@ -531,7 +669,7 @@ pub fn print_pdf_document(
                 let mut step = 0usize;
 
                 for copy_idx in 0..loop_copies {
-                    for &page_idx in &selected_pages {
+                    for sheet in &sheets {
                         if cancel.load(Ordering::Relaxed) {
                             return Err(PdfPrintError::Canceled);
                         }
@@ -542,14 +680,16 @@ pub fn print_pdf_document(
                             let guard = doc.lock().map_err(|_| CupsError {
                                 message: "PDF document lock poisoned".to_string(),
                             })?;
-                            guard.render_page(
-                                page_idx,
+                            guard.render_sheet(
+                                sheet,
+                                opts.pages_per_sheet,
                                 cfg.pixel_width,
                                 cfg.pixel_height,
                                 cfg.xdpi as f64,
                                 cfg.ydpi as f64,
                                 opts.orientation,
                                 opts.scaling,
+                                effective_margins,
                                 true,
                                 grayscale,
                             )?
@@ -596,7 +736,7 @@ pub fn print_pdf_document(
                     .into());
                 }
                 return Ok(PdfPrintSummary {
-                    pages_printed: pages_per_copy,
+                    pages_printed,
                     total_sheets,
                     result: PrintJobResult {
                         job_id: 0,
@@ -621,7 +761,7 @@ pub fn print_pdf_document(
             let mut step = 0usize;
 
             for copy_idx in 0..loop_copies {
-                for &page_idx in &selected_pages {
+                for sheet in &sheets {
                     if cancel.load(Ordering::Relaxed) {
                         live_job.cancel();
                         return Err(PdfPrintError::Canceled);
@@ -632,14 +772,16 @@ pub fn print_pdf_document(
                         let guard = doc.lock().map_err(|_| CupsError {
                             message: "PDF document lock poisoned".to_string(),
                         })?;
-                        guard.render_page(
-                            page_idx,
+                        guard.render_sheet(
+                            sheet,
+                            opts.pages_per_sheet,
                             cfg.pixel_width,
                             cfg.pixel_height,
                             cfg.xdpi as f64,
                             cfg.ydpi as f64,
                             opts.orientation,
                             opts.scaling,
+                            effective_margins,
                             true,
                             grayscale,
                         )?
@@ -683,7 +825,7 @@ pub fn print_pdf_document(
 
             let res = live_job.finish()?;
             Ok(PdfPrintSummary {
-                pages_printed: pages_per_copy,
+                pages_printed,
                 total_sheets,
                 result: res,
             })
@@ -699,17 +841,44 @@ pub fn print_pdf_document(
                 .into());
             }
             let can_direct_pdf = details.is_some_and(PrinterDetails::supports_pdf_direct);
+            if can_direct_pdf && opts.requires_raster_imposition() {
+                return Err(CupsError {
+                    message: format!(
+                        "Pages per sheet, Odd/Even page selection, and Reverse Order require raster printing (image/pwg-raster or image/urf); raster setup failed: {}",
+                        raster_err.message
+                    ),
+                }
+                .into());
+            }
             let Some(path) = pdf_path.filter(|_| can_direct_pdf) else {
                 return Err(raster_err.into());
             };
+            let media_name = opts
+                .media
+                .clone()
+                .unwrap_or_else(|| "iso_a4_210x297mm".to_string());
+            let (media_width_mm100, media_length_mm100) =
+                cups::resolve_media_dimensions(&media_name).unwrap_or((0, 0));
             if let Some(png_path) = save_preview_png
-                && let Some(&first_page) = selected_pages.first()
+                && let Some(first_sheet) = sheets.first()
             {
+                let (preview_w, preview_l) = if media_width_mm100 > 0 && media_length_mm100 > 0 {
+                    (media_width_mm100, media_length_mm100)
+                } else {
+                    (21000, 29700)
+                };
                 let preview = {
                     let guard = doc.lock().map_err(|_| CupsError {
                         message: "PDF document lock poisoned".to_string(),
                     })?;
-                    guard.render_preview_page(first_page, 21000, 29700, 1200, opts)?
+                    guard.render_preview_sheet(
+                        first_sheet,
+                        preview_w,
+                        preview_l,
+                        effective_margins,
+                        1200,
+                        opts,
+                    )?
                 };
                 preview.save_png(png_path)?;
             }
@@ -722,12 +891,9 @@ pub fn print_pdf_document(
                 active_uri: details.map_or_else(|| uri.to_string(), |d| d.active_uri.clone()),
                 document_format: "application/pdf".to_string(),
                 raster_type: "pdf".to_string(),
-                media_name: opts
-                    .media
-                    .clone()
-                    .unwrap_or_else(|| "iso_a4_210x297mm".to_string()),
-                media_width_mm100: 21000,
-                media_length_mm100: 29700,
+                media_name,
+                media_width_mm100,
+                media_length_mm100,
                 xdpi: 300,
                 ydpi: 300,
                 pixel_width: 0,
@@ -738,7 +904,7 @@ pub fn print_pdf_document(
 
             if effective_dry_run {
                 return Ok(PdfPrintSummary {
-                    pages_printed: pages_per_copy,
+                    pages_printed,
                     total_sheets,
                     result: PrintJobResult {
                         job_id: 0,
@@ -750,7 +916,9 @@ pub fn print_pdf_document(
                 });
             }
 
-            let pdf_opts = direct_pdf_options(opts, &selected_pages, total_doc_pages);
+            let selected_pages: Vec<usize> = sheets.iter().flatten().copied().collect();
+            let mut pdf_opts = direct_pdf_options(opts, &selected_pages, total_doc_pages);
+            pdf_opts.borderless = borderless;
             on_progress(1, 1);
             if cancel.load(Ordering::Relaxed) {
                 return Err(PdfPrintError::Canceled);
@@ -768,7 +936,7 @@ pub fn print_pdf_document(
             )?;
 
             Ok(PdfPrintSummary {
-                pages_printed: pages_per_copy,
+                pages_printed,
                 total_sheets,
                 result: res,
             })
@@ -1203,5 +1371,267 @@ mod tests {
         assert_eq!(compress_page_ranges(&[0, 1, 2, 4, 6, 7]), vec![(1, 3), (5, 5), (7, 8)]);
         assert_eq!(compress_page_ranges(&[4, 2, 3, 2, 0]), vec![(1, 1), (3, 5)]);
         assert_eq!(compress_page_ranges(&[]), Vec::<(i32, i32)>::new());
+    }
+
+    #[test]
+    fn test_filter_page_subset() {
+        let pages = [0, 1, 2, 3, 4];
+        assert_eq!(filter_page_subset(&pages, PageSubset::All), vec![0, 1, 2, 3, 4]);
+        assert_eq!(filter_page_subset(&pages, PageSubset::Odd), vec![0, 2, 4]);
+        assert_eq!(filter_page_subset(&pages, PageSubset::Even), vec![1, 3]);
+        assert_eq!(filter_page_subset(&[0], PageSubset::Even), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn test_group_pages_into_sheets() {
+        let pages = [0, 1, 2, 3, 4];
+        assert_eq!(
+            group_pages_into_sheets(&pages, PagesPerSheet::One),
+            vec![vec![0], vec![1], vec![2], vec![3], vec![4]]
+        );
+        assert_eq!(
+            group_pages_into_sheets(&pages, PagesPerSheet::Two),
+            vec![vec![0, 1], vec![2, 3], vec![4]]
+        );
+        assert_eq!(
+            group_pages_into_sheets(&pages, PagesPerSheet::Four),
+            vec![vec![0, 1, 2, 3], vec![4]]
+        );
+        assert_eq!(
+            group_pages_into_sheets(&[], PagesPerSheet::Two),
+            Vec::<Vec<usize>>::new()
+        );
+    }
+
+    #[test]
+    fn test_build_print_sheets_imposition_pipeline() {
+        let base = PrintJobOptions::default();
+
+        // 1-up default
+        assert_eq!(
+            build_print_sheets(4, &base).unwrap(),
+            vec![vec![0], vec![1], vec![2], vec![3]]
+        );
+
+        // 2-up
+        let two_up = PrintJobOptions {
+            pages_per_sheet: PagesPerSheet::Two,
+            ..base.clone()
+        };
+        assert_eq!(
+            build_print_sheets(4, &two_up).unwrap(),
+            vec![vec![0, 1], vec![2, 3]]
+        );
+
+        // 4-up
+        let four_up = PrintJobOptions {
+            pages_per_sheet: PagesPerSheet::Four,
+            ..base.clone()
+        };
+        assert_eq!(
+            build_print_sheets(5, &four_up).unwrap(),
+            vec![vec![0, 1, 2, 3], vec![4]]
+        );
+
+        // Odd / Even
+        let odd = PrintJobOptions {
+            page_subset: PageSubset::Odd,
+            ..base.clone()
+        };
+        assert_eq!(build_print_sheets(5, &odd).unwrap(), vec![vec![0], vec![2], vec![4]]);
+
+        let even = PrintJobOptions {
+            page_subset: PageSubset::Even,
+            ..base.clone()
+        };
+        assert_eq!(build_print_sheets(5, &even).unwrap(), vec![vec![1], vec![3]]);
+
+        // Reverse order (1-up and 2-up sheet-level reverse)
+        let rev = PrintJobOptions {
+            reverse_order: true,
+            ..base.clone()
+        };
+        assert_eq!(
+            build_print_sheets(4, &rev).unwrap(),
+            vec![vec![3], vec![2], vec![1], vec![0]]
+        );
+
+        let rev_2up = PrintJobOptions {
+            pages_per_sheet: PagesPerSheet::Two,
+            reverse_order: true,
+            ..base.clone()
+        };
+        assert_eq!(
+            build_print_sheets(4, &rev_2up).unwrap(),
+            vec![vec![2, 3], vec![0, 1]]
+        );
+
+        // Combined: range -> odd -> 2-up -> reverse
+        let combined = PrintJobOptions {
+            page_range: "1-6".to_string(),
+            page_subset: PageSubset::Odd,
+            pages_per_sheet: PagesPerSheet::Two,
+            reverse_order: true,
+            ..base.clone()
+        };
+        // 1-6 -> [0,1,2,3,4,5] -> odd [0,2,4] -> 2-up [[0,2],[4]] -> reverse [[4],[0,2]]
+        assert_eq!(
+            build_print_sheets(8, &combined).unwrap(),
+            vec![vec![4], vec![0, 2]]
+        );
+
+        // Empty filter error
+        let empty = PrintJobOptions {
+            page_range: "1".to_string(),
+            page_subset: PageSubset::Even,
+            ..base
+        };
+        let err = build_print_sheets(4, &empty).unwrap_err();
+        assert_eq!(err.message, "No pages match the selected filter.");
+    }
+
+    #[test]
+    fn test_render_sheet_margins_and_nup_geometry() {
+        let tmp = std::env::temp_dir().join(format!("imprint-sheet-test-{}.pdf", std::process::id()));
+        let mut objs: Vec<Vec<u8>> = Vec::new();
+        let colors = [
+            "0.95 0.10 0.10", // Page 1: red
+            "0.10 0.85 0.15", // Page 2: green
+            "0.10 0.25 0.95", // Page 3: blue
+            "0.95 0.85 0.10", // Page 4: yellow
+        ];
+        let mut kids = String::new();
+        for i in 0..colors.len() {
+            use std::fmt::Write as _;
+            let _ = write!(kids, "{} 0 R ", 3 + i * 2);
+        }
+        objs.push(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_vec());
+        objs.push(
+            format!("2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count 4 >>\nendobj\n").into_bytes(),
+        );
+        for (i, rgb) in colors.iter().enumerate() {
+            let pid = 3 + i * 2;
+            let cid = pid + 1;
+            objs.push(
+                format!(
+                    "{pid} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {cid} 0 R >>\nendobj\n"
+                )
+                .into_bytes(),
+            );
+            let stream = format!("{rgb} rg 0 0 595 842 re f\n");
+            objs.push(
+                format!("{cid} 0 obj\n<< /Length {} >>\nstream\n{stream}endstream\nendobj\n", stream.len())
+                    .into_bytes(),
+            );
+        }
+        let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
+        let mut offsets = vec![0usize];
+        for obj in &objs {
+            offsets.push(out.len());
+            out.extend_from_slice(obj);
+        }
+        let xref_pos = out.len();
+        append_pdf_xref(&mut out, objs.len() + 1, &offsets, xref_pos);
+        std::fs::write(&tmp, out).unwrap();
+
+        let doc = PdfDocument::open(&tmp).unwrap();
+        let pixel_rgb = |img: &RenderedPage, x: u32, y: u32| -> (u8, u8, u8) {
+            let off = (y as usize) * (img.stride as usize) + (x as usize) * 4;
+            // Cairo RGB24 on little-endian is B, G, R, X
+            (img.data[off + 2], img.data[off + 1], img.data[off])
+        };
+
+        // Non-borderless with 423 mm100 (~12pt) margins keeps outer corner white
+        let margins = PageMarginsMm100 {
+            top: 423,
+            bottom: 423,
+            left: 423,
+            right: 423,
+        };
+        let margined = doc
+            .render_sheet(
+                &[0],
+                PagesPerSheet::One,
+                200,
+                283,
+                24.0,
+                24.0,
+                PageOrientation::Auto,
+                PageScaling::FitToPage,
+                margins,
+                true,
+                false,
+            )
+            .unwrap();
+        assert_eq!(pixel_rgb(&margined, 0, 0), (255, 255, 255));
+        let (cr, cg, cb) = pixel_rgb(&margined, 100, 141);
+        assert!(cr > 200 && cg < 80 && cb < 80);
+
+        // Borderless fills edge-to-edge
+        let borderless = doc
+            .render_sheet(
+                &[0],
+                PagesPerSheet::One,
+                200,
+                283,
+                24.0,
+                24.0,
+                PageOrientation::Auto,
+                PageScaling::FitToPage,
+                PageMarginsMm100::ZERO,
+                true,
+                false,
+            )
+            .unwrap();
+        let (br, bg, bb) = pixel_rgb(&borderless, 0, 0);
+        assert!(br > 200 && bg < 80 && bb < 80);
+
+        // 4-up places pages 1..4 in top-left, top-right, bottom-left, bottom-right
+        let four_up = doc
+            .render_sheet(
+                &[0, 1, 2, 3],
+                PagesPerSheet::Four,
+                200,
+                283,
+                24.0,
+                24.0,
+                PageOrientation::Auto,
+                PageScaling::FitToPage,
+                PageMarginsMm100::ZERO,
+                true,
+                false,
+            )
+            .unwrap();
+        let tl = pixel_rgb(&four_up, 50, 70);
+        let tr = pixel_rgb(&four_up, 150, 70);
+        let bl = pixel_rgb(&four_up, 50, 212);
+        let br4 = pixel_rgb(&four_up, 150, 212);
+        assert!(tl.0 > 200 && tl.1 < 80); // red
+        assert!(tr.1 > 180 && tr.0 < 80); // green
+        assert!(bl.2 > 200 && bl.0 < 80); // blue
+        assert!(br4.0 > 200 && br4.1 > 180 && br4.2 < 80); // yellow
+
+        // 2-up on portrait stacks vertically (page 1 top, page 2 bottom)
+        let two_up = doc
+            .render_sheet(
+                &[0, 1],
+                PagesPerSheet::Two,
+                200,
+                283,
+                24.0,
+                24.0,
+                PageOrientation::Auto,
+                PageScaling::FitToPage,
+                PageMarginsMm100::ZERO,
+                true,
+                false,
+            )
+            .unwrap();
+        let top = pixel_rgb(&two_up, 100, 70);
+        let bot = pixel_rgb(&two_up, 100, 212);
+        assert!(top.0 > 200 && top.1 < 80); // red
+        assert!(bot.1 > 180 && bot.0 < 80); // green
+
+        let _ = std::fs::remove_file(&tmp);
     }
 }

@@ -964,6 +964,62 @@ static http_t *connect_uri_with_fallback(
     return http;
 }
 
+static bool attr_contains_int(ipp_t *resp, const char *name, int target) {
+    ipp_attribute_t *attr = ippFindAttribute(resp, name, IPP_TAG_INTEGER);
+    if (!attr) {
+        return false;
+    }
+    size_t n = ippGetCount(attr);
+    for (size_t i = 0; i < n; i++) {
+        if (ippGetInteger(attr, i) == target) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int extract_hardware_margin_mm100(
+    ipp_t *resp,
+    ipp_t *media_col_def,
+    const char *supported_attr,
+    const char *col_member
+) {
+    bool has_zero = false;
+    if (media_col_def) {
+        ipp_attribute_t *def_m = ippFindAttribute(media_col_def, col_member, IPP_TAG_INTEGER);
+        if (def_m && ippGetCount(def_m) > 0) {
+            int val = ippGetInteger(def_m, 0);
+            if (val > 0) {
+                return val;
+            }
+            if (val == 0) {
+                has_zero = true;
+            }
+        }
+    }
+
+    ipp_attribute_t *sup_m = ippFindAttribute(resp, supported_attr, IPP_TAG_INTEGER);
+    int min_pos = -1;
+    if (sup_m) {
+        size_t n = ippGetCount(sup_m);
+        for (size_t i = 0; i < n; i++) {
+            int val = ippGetInteger(sup_m, i);
+            if (val > 0 && (min_pos < 0 || val < min_pos)) {
+                min_pos = val;
+            } else if (val == 0) {
+                has_zero = true;
+            }
+        }
+    }
+    if (min_pos > 0) {
+        return min_pos;
+    }
+    if (has_zero) {
+        return 0;
+    }
+    return -1;
+}
+
 int imprint_probe_printer(
     const char *uri,
     const char *fallback_uri,
@@ -977,6 +1033,10 @@ int imprint_probe_printer(
         return -1;
     }
     memset(out, 0, sizeof(*out));
+    out->margin_top_mm100 = -1;
+    out->margin_bottom_mm100 = -1;
+    out->margin_left_mm100 = -1;
+    out->margin_right_mm100 = -1;
     if (timeout_ms <= 0) {
         timeout_ms = 5000;
     }
@@ -1061,9 +1121,35 @@ int imprint_probe_printer(
     out->print_quality_default = dup_attr_enums(resp, "print-quality-default");
     out->media_types = dup_attr_joined_strings(resp, "media-type-supported");
     out->media_type_default = dup_attr_first_string(resp, "media-type-default");
+    out->media_sources = dup_attr_joined_strings(resp, "media-source-supported");
+    ipp_attribute_t *media_col_def_attr = ippFindAttribute(resp, "media-col-default", IPP_TAG_BEGIN_COLLECTION);
+    ipp_t *media_col_def = (media_col_def_attr && ippGetCount(media_col_def_attr) > 0)
+        ? ippGetCollection(media_col_def_attr, 0)
+        : NULL;
+    out->media_source_default = dup_attr_first_string(resp, "media-source-default");
+    if (!out->media_source_default && media_col_def) {
+        out->media_source_default = dup_attr_first_string(media_col_def, "media-source");
+    }
     out->media_supported = dup_attr_joined_strings(resp, "media-supported");
     out->media_ready = dup_attr_joined_strings(resp, "media-ready");
     out->media_default = dup_attr_first_string(resp, "media-default");
+    bool top_has_0 = attr_contains_int(resp, "media-top-margin-supported", 0);
+    bool bottom_has_0 = attr_contains_int(resp, "media-bottom-margin-supported", 0);
+    bool left_has_0 = attr_contains_int(resp, "media-left-margin-supported", 0);
+    bool right_has_0 = attr_contains_int(resp, "media-right-margin-supported", 0);
+    out->supports_borderless = (top_has_0 && bottom_has_0 && left_has_0 && right_has_0) ? 1 : 0;
+    out->margin_top_mm100 = extract_hardware_margin_mm100(
+        resp, media_col_def, "media-top-margin-supported", "media-top-margin"
+    );
+    out->margin_bottom_mm100 = extract_hardware_margin_mm100(
+        resp, media_col_def, "media-bottom-margin-supported", "media-bottom-margin"
+    );
+    out->margin_left_mm100 = extract_hardware_margin_mm100(
+        resp, media_col_def, "media-left-margin-supported", "media-left-margin"
+    );
+    out->margin_right_mm100 = extract_hardware_margin_mm100(
+        resp, media_col_def, "media-right-margin-supported", "media-right-margin"
+    );
     out->pwg_raster_types = dup_attr_joined_strings(resp, "pwg-raster-document-type-supported");
     out->operations_supported = dup_attr_enums(resp, "operations-supported");
     out->identify_actions = dup_attr_joined_strings(resp, "identify-actions-supported");
@@ -1171,6 +1257,8 @@ void imprint_free_printer_details(ImprintPrinterDetails *details) {
     free(details->print_quality_default);
     free(details->media_types);
     free(details->media_type_default);
+    free(details->media_sources);
+    free(details->media_source_default);
     free(details->media_supported);
     free(details->media_ready);
     free(details->media_default);
@@ -1866,13 +1954,20 @@ static int init_raster_header(
     media.length = cfg->media_length_mm100;
 
     const char *media_type = (opts && opts->media_type && opts->media_type[0]) ? opts->media_type : NULL;
+    const char *media_source = (opts && opts->media_source && opts->media_source[0]) ? opts->media_source : NULL;
+    if (media_type) {
+        snprintf(media.type, sizeof(media.type), "%s", media_type);
+    }
+    if (media_source) {
+        snprintf(media.source, sizeof(media.source), "%s", media_source);
+    }
     const char *sides = (opts && opts->sides && opts->sides[0]) ? opts->sides : "one-sided";
     int quality = normalize_quality(opts ? opts->print_quality : 0);
 
     if (!cupsRasterInitHeader(
             header,
             &media,
-            media_type,
+            NULL,
             (ipp_quality_t)quality,
             NULL,
             IPP_ORIENT_PORTRAIT,
@@ -2200,24 +2295,43 @@ static void add_job_template_attrs(
     const char *media_type = (opts && opts->media_type && opts->media_type[0])
         ? opts->media_type
         : NULL;
+    const char *media_source = (opts && opts->media_source && opts->media_source[0])
+        ? opts->media_source
+        : NULL;
+    bool borderless = (opts && opts->borderless != 0);
 
-    if (media_type) {
+    if (media_type || media_source || borderless) {
         int mw = cfg ? cfg->media_width_mm100 : 0;
         int ml = cfg ? cfg->media_length_mm100 : 0;
         if ((mw <= 0 || ml <= 0) && media_name) {
             imprint_resolve_media_dimensions(media_name, &mw, &ml);
         }
         ipp_t *col = ippNew();
-        if (mw > 0 && ml > 0) {
-            ipp_t *sz = ippNew();
-            ippAddInteger(sz, IPP_TAG_ZERO, IPP_TAG_INTEGER, "x-dimension", mw);
-            ippAddInteger(sz, IPP_TAG_ZERO, IPP_TAG_INTEGER, "y-dimension", ml);
-            ippAddCollection(col, IPP_TAG_ZERO, "media-size", sz);
-            ippDelete(sz);
+        if (col) {
+            if (mw > 0 && ml > 0) {
+                ipp_t *sz = ippNew();
+                if (sz) {
+                    ippAddInteger(sz, IPP_TAG_ZERO, IPP_TAG_INTEGER, "x-dimension", mw);
+                    ippAddInteger(sz, IPP_TAG_ZERO, IPP_TAG_INTEGER, "y-dimension", ml);
+                    ippAddCollection(col, IPP_TAG_ZERO, "media-size", sz);
+                    ippDelete(sz);
+                }
+            }
+            if (media_type) {
+                ippAddString(col, IPP_TAG_ZERO, IPP_TAG_KEYWORD, "media-type", NULL, media_type);
+            }
+            if (media_source) {
+                ippAddString(col, IPP_TAG_ZERO, IPP_TAG_KEYWORD, "media-source", NULL, media_source);
+            }
+            if (borderless) {
+                ippAddInteger(col, IPP_TAG_ZERO, IPP_TAG_INTEGER, "media-top-margin", 0);
+                ippAddInteger(col, IPP_TAG_ZERO, IPP_TAG_INTEGER, "media-bottom-margin", 0);
+                ippAddInteger(col, IPP_TAG_ZERO, IPP_TAG_INTEGER, "media-left-margin", 0);
+                ippAddInteger(col, IPP_TAG_ZERO, IPP_TAG_INTEGER, "media-right-margin", 0);
+            }
+            ippAddCollection(req, IPP_TAG_JOB, "media-col", col);
+            ippDelete(col);
         }
-        ippAddString(col, IPP_TAG_ZERO, IPP_TAG_KEYWORD, "media-type", NULL, media_type);
-        ippAddCollection(req, IPP_TAG_JOB, "media-col", col);
-        ippDelete(col);
     } else if (media_name && media_name[0]) {
         ippAddString(req, IPP_TAG_JOB, IPP_TAG_KEYWORD, "media", NULL, media_name);
     }

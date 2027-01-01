@@ -224,8 +224,10 @@ fn find_button_by_icon(root: &gtk::Widget, icon_name: &str) -> Option<gtk::Butto
 }
 
 fn has_visible_label_containing(root: &gtk::Widget, needle: &str) -> bool {
+    if !root.is_visible() {
+        return false;
+    }
     if let Some(label) = root.downcast_ref::<gtk::Label>()
-        && label.is_visible()
         && label.text().contains(needle)
     {
         return true;
@@ -238,6 +240,28 @@ fn has_visible_label_containing(root: &gtk::Widget, needle: &str) -> bool {
         child = c.next_sibling();
     }
     false
+}
+
+fn find_visible_row_by_title<T: IsA<adw::PreferencesRow> + IsA<gtk::Widget>>(
+    root: &gtk::Widget,
+    title: &str,
+) -> Option<T> {
+    if !root.is_visible() {
+        return None;
+    }
+    if let Ok(row) = root.clone().downcast::<T>()
+        && row.title() == title
+    {
+        return Some(row);
+    }
+    let mut child = root.first_child();
+    while let Some(c) = child {
+        if let Some(found) = find_visible_row_by_title::<T>(&c, title) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -321,6 +345,13 @@ fn make_printer(
         media_supported: Some("iso_a4_210x297mm".to_string()),
         media_ready: Some("iso_a4_210x297mm".to_string()),
         media_default: Some("iso_a4_210x297mm".to_string()),
+        media_sources: None,
+        media_source_default: None,
+        margin_top_mm100: Some(423),
+        margin_bottom_mm100: Some(423),
+        margin_left_mm100: Some(423),
+        margin_right_mm100: Some(423),
+        supports_borderless: false,
         pwg_raster_types: Some("srgb_8".to_string()),
         copies_max: 99,
         supports_create_job: true,
@@ -948,6 +979,165 @@ fn run_ui_scenarios(
         println!("[PASS] Scenario 8b: GUI Print Preview, encrypted unlock, and live print");
     } else {
         println!("[SKIP] Scenario 8: ippeveprinter not in PATH");
+    }
+
+    // Scenario 8c: Issue #36 Print Preview tray/borderless visibility and layout controls
+    {
+        let (full_disc, mut full_det) = make_printer(
+            "Example Borderless MFP",
+            "ipp://192.168.1.52:631/ipp/print",
+            true,
+            false,
+            None,
+            "image/pwg-raster",
+        );
+        full_det.media_sources = Some("main, photo, rear".to_string());
+        full_det.media_source_default = Some("main".to_string());
+        full_det.supports_borderless = true;
+        win.add_or_select_printer_for_test(full_disc, Some(full_det));
+        pump_events(60);
+
+        win.open_pdf_file(fixture("sample-3p.pdf"));
+        assert!(
+            pump_until(3000, || {
+                win.window
+                    .visible_dialog()
+                    .is_some_and(|d| d.title().contains("sample-3p.pdf"))
+            }),
+            "Expected Print Preview dialog for Issue #36 full printer"
+        );
+        let dlg = win.window.visible_dialog().expect("issue 36 full preview dialog");
+        let root = dlg.upcast_ref::<gtk::Widget>();
+        assert!(
+            pump_until(5000, || {
+                find_widget::<gtk::Picture>(root).is_some_and(|pic| pic.paintable().is_some())
+            }),
+            "Expected initial paintable for Issue #36 full printer"
+        );
+
+        let tray_row = find_visible_row_by_title::<adw::ComboRow>(root, "Paper Tray")
+            .expect("Paper Tray row must be visible when media sources are advertised");
+        assert!(tray_row.is_sensitive(), "Paper Tray row should be sensitive for multiple sources");
+        let borderless_row = find_visible_row_by_title::<adw::SwitchRow>(root, "Borderless")
+            .expect("Borderless row must be visible when supports_borderless is true");
+        let nup_row = find_visible_row_by_title::<adw::ComboRow>(root, "Pages per Sheet")
+            .expect("Pages per Sheet row must be visible");
+        let page_set_row = find_visible_row_by_title::<adw::ComboRow>(root, "Page Set")
+            .expect("Page Set row must be visible");
+        let reverse_row = find_visible_row_by_title::<adw::SwitchRow>(root, "Reverse Order")
+            .expect("Reverse Order row must be visible");
+
+        borderless_row.set_active(true);
+        pump_events(80);
+        assert!(
+            has_visible_label_containing(root, " · Borderless"),
+            "Summary should mention ' · Borderless' when enabled"
+        );
+
+        // 2-up: 3 pages => 2 sheets ("Sheet 1 of 2 (PDF p. 1, 2)", "Print (2 sheets)")
+        nup_row.set_selected(1);
+        pump_events(120);
+        assert!(
+            has_visible_label_containing(root, "Sheet 1 of 2"),
+            "Expected 'Sheet 1 of 2' header for 3 pages at 2-up"
+        );
+        assert!(
+            find_button_by_label(root, "Print (2 sheets)").is_some(),
+            "Expected 'Print (2 sheets)' button for 3 pages at 2-up"
+        );
+
+        // 4-up: 3 pages => 1 sheet ("Sheet 1 of 1", "Print (1 sheet)")
+        nup_row.set_selected(2);
+        pump_events(120);
+        assert!(
+            has_visible_label_containing(root, "Sheet 1 of 1"),
+            "Expected 'Sheet 1 of 1' header for 3 pages at 4-up"
+        );
+        assert!(
+            find_button_by_label(root, "Print (1 sheet)").is_some(),
+            "Expected 'Print (1 sheet)' button for 3 pages at 4-up"
+        );
+
+        // Back to 1-up, then Odd (2 pages) and Even (1 page)
+        nup_row.set_selected(0);
+        pump_events(80);
+        page_set_row.set_selected(1);
+        pump_events(120);
+        assert!(
+            has_visible_label_containing(root, "Page 1 of 2"),
+            "Expected 'Page 1 of 2' for Odd pages of 3-page PDF"
+        );
+        assert!(
+            find_button_by_label(root, "Print (2 pages)").is_some(),
+            "Expected 'Print (2 pages)' for Odd pages of 3-page PDF"
+        );
+
+        page_set_row.set_selected(2);
+        pump_events(120);
+        assert!(
+            has_visible_label_containing(root, "Page 1 of 1"),
+            "Expected 'Page 1 of 1' for Even pages of 3-page PDF"
+        );
+        assert!(
+            find_button_by_label(root, "Print (1 page)").is_some(),
+            "Expected 'Print (1 page)' for Even pages of 3-page PDF"
+        );
+
+        page_set_row.set_selected(0);
+        reverse_row.set_active(true);
+        pump_events(120);
+        assert!(
+            has_visible_label_containing(root, "Page 1 of 3"),
+            "Expected 'Page 1 of 3' with Reverse Order enabled"
+        );
+
+        dlg.close();
+        assert!(pump_until(1000, || win.window.visible_dialog().is_none()));
+
+        // Minimal printer: no media sources and supports_borderless == false hides both rows
+        let (min_disc, min_det) = make_printer(
+            "Example Margined Printer",
+            "ipp://192.168.1.53:631/ipp/print",
+            true,
+            false,
+            None,
+            "image/pwg-raster",
+        );
+        win.add_or_select_printer_for_test(min_disc, Some(min_det));
+        pump_events(60);
+
+        win.open_pdf_file(fixture("sample-3p.pdf"));
+        assert!(
+            pump_until(3000, || {
+                win.window
+                    .visible_dialog()
+                    .is_some_and(|d| d.title().contains("sample-3p.pdf"))
+            }),
+            "Expected Print Preview dialog for Issue #36 minimal printer"
+        );
+        let min_dlg = win.window.visible_dialog().expect("issue 36 minimal preview dialog");
+        let min_root = min_dlg.upcast_ref::<gtk::Widget>();
+        assert!(
+            pump_until(5000, || {
+                find_widget::<gtk::Picture>(min_root).is_some_and(|pic| pic.paintable().is_some())
+            }),
+            "Expected initial paintable for Issue #36 minimal printer"
+        );
+        assert!(
+            find_visible_row_by_title::<adw::ComboRow>(min_root, "Paper Tray").is_none(),
+            "Paper Tray row must be hidden when printer advertises no media sources"
+        );
+        assert!(
+            find_visible_row_by_title::<adw::SwitchRow>(min_root, "Borderless").is_none(),
+            "Borderless row must be hidden when printer does not support borderless"
+        );
+        assert!(find_visible_row_by_title::<adw::ComboRow>(min_root, "Pages per Sheet").is_some());
+        assert!(find_visible_row_by_title::<adw::ComboRow>(min_root, "Page Set").is_some());
+        assert!(find_visible_row_by_title::<adw::SwitchRow>(min_root, "Reverse Order").is_some());
+
+        min_dlg.close();
+        assert!(pump_until(1000, || win.window.visible_dialog().is_none()));
+        println!("[PASS] Scenario 8c: Issue #36 tray/borderless visibility & layout controls");
     }
 
     // Scenario 9: Strict GTK / Adwaita warning & critical gate

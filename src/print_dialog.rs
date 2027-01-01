@@ -11,8 +11,8 @@ use libadwaita as adw;
 
 use crate::bg;
 use crate::cups::{
-    self, DiscoveredPrinter, MediaChoice, PageOrientation, PageScaling, PrintJobOptions,
-    PrinterDetails,
+    self, DiscoveredPrinter, MediaChoice, PageOrientation, PageScaling, PageSubset,
+    PagesPerSheet, PrintJobOptions, PrinterDetails,
 };
 use crate::i18n::{ntr_fmt, tr, tr_fmt};
 use crate::pdf::{self, PdfDocument, PdfOpenError, PdfPrintError};
@@ -37,11 +37,12 @@ struct PrintDialogState {
     printers: Vec<PrintablePrinter>,
     active_printer_idx: RefCell<usize>,
     options: RefCell<PrintJobOptions>,
-    selected_pages: RefCell<Vec<usize>>,
+    sheets: RefCell<Vec<Vec<usize>>>,
+    range_invalid: Cell<bool>,
     preview_pos: Cell<usize>,
     zoom: Cell<ZoomState>,
     render_gen: Cell<u64>,
-    rendered_key: Cell<(usize, i32)>,
+    rendered_key: RefCell<(Vec<usize>, i32)>,
     zoom_debounce_id: RefCell<Option<glib::SourceId>>,
     printing: Cell<bool>,
     cancel_flag: RefCell<Option<Arc<AtomicBool>>>,
@@ -75,6 +76,7 @@ struct PrintDialogState {
     options_container: adw::Bin,
 
     media_choices: RefCell<Vec<MediaChoice>>,
+    media_source_choices: RefCell<Vec<String>>,
     dpi_choices: RefCell<Vec<i32>>,
     color_choices: RefCell<Vec<String>>,
     sides_choices: RefCell<Vec<String>>,
@@ -290,7 +292,8 @@ fn present_print_dialog(
 
     let idx = initial_printer_idx.min(printers.len().saturating_sub(1));
     let initial_opts = PrintJobOptions::from_printer_details(&printers[idx].details);
-    let initial_pages: Vec<usize> = (0..total_pdf_pages).collect();
+    let initial_sheets = pdf::build_print_sheets(total_pdf_pages, &initial_opts)
+        .unwrap_or_else(|_| (0..total_pdf_pages).map(|i| vec![i]).collect());
 
     let dialog = adw::Dialog::builder()
         .title(&display_title)
@@ -555,11 +558,12 @@ fn present_print_dialog(
         printers,
         active_printer_idx: RefCell::new(idx),
         options: RefCell::new(initial_opts),
-        selected_pages: RefCell::new(initial_pages),
+        sheets: RefCell::new(initial_sheets),
+        range_invalid: Cell::new(false),
         preview_pos: Cell::new(0),
         zoom: Cell::new(ZoomState::Fit),
         render_gen: Cell::new(0),
-        rendered_key: Cell::new((usize::MAX, 0)),
+        rendered_key: RefCell::new((Vec::new(), 0)),
         zoom_debounce_id: RefCell::new(None),
         printing: Cell::new(false),
         cancel_flag: RefCell::new(None),
@@ -591,6 +595,7 @@ fn present_print_dialog(
         progress_label,
         options_container,
         media_choices: RefCell::new(Vec::new()),
+        media_source_choices: RefCell::new(Vec::new()),
         dpi_choices: RefCell::new(Vec::new()),
         color_choices: RefCell::new(Vec::new()),
         sides_choices: RefCell::new(Vec::new()),
@@ -791,6 +796,7 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
     let opts = state.options.borrow().clone();
 
     let media_choices = details.supported_media();
+    let media_source_choices = details.supported_media_sources();
     let dpi_choices = details.supported_dpis();
     let color_choices = details.supported_color_modes();
     let sides_choices = details.supported_sides();
@@ -798,6 +804,7 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
     let quality_choices = details.supported_qualities();
 
     *state.media_choices.borrow_mut() = media_choices.clone();
+    *state.media_source_choices.borrow_mut() = media_source_choices.clone();
     *state.dpi_choices.borrow_mut() = dpi_choices.clone();
     *state.color_choices.borrow_mut() = color_choices.clone();
     *state.sides_choices.borrow_mut() = sides_choices.clone();
@@ -835,11 +842,17 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
                 let prev_copies = st.options.borrow().copies;
                 let prev_orient = st.options.borrow().orientation;
                 let prev_scale = st.options.borrow().scaling;
+                let prev_subset = st.options.borrow().page_subset;
+                let prev_reverse = st.options.borrow().reverse_order;
+                let prev_nup = st.options.borrow().pages_per_sheet;
                 let mut next_opts = PrintJobOptions::from_printer_details(&st.printers[new_idx].details);
                 next_opts.page_range = prev_range;
                 next_opts.copies = prev_copies.min(effective_max_copies(&st.printers[new_idx].details));
                 next_opts.orientation = prev_orient;
                 next_opts.scaling = prev_scale;
+                next_opts.page_subset = prev_subset;
+                next_opts.reverse_order = prev_reverse;
+                next_opts.pages_per_sheet = prev_nup;
                 *st.options.borrow_mut() = next_opts;
                 rebuild_options_ui(&st);
                 update_nav_and_summary(&st);
@@ -910,12 +923,8 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
         let custom = row.selected() == 1;
         range_entry_c.set_visible(custom);
         if !custom {
-            range_err_c.set_visible(false);
             st.options.borrow_mut().page_range.clear();
-            *st.selected_pages.borrow_mut() = (0..st.total_pdf_pages).collect();
-            st.preview_pos.set(0);
-            update_nav_and_summary(&st);
-            schedule_preview_render(&st);
+            recompute_sheets(&st, &range_err_c);
         } else {
             apply_page_range(&st, &range_entry_c.text(), &range_err_c);
         }
@@ -933,6 +942,39 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
     job_group.add(&page_mode_row);
     job_group.add(&range_entry);
     job_group.add(&range_err);
+
+    let subsets = [PageSubset::All, PageSubset::Odd, PageSubset::Even];
+    let subset_labels: Vec<String> = subsets.iter().map(|s| s.ui_label()).collect();
+    let subset_sel = subsets.iter().position(|&s| s == opts.page_subset).unwrap_or(0);
+    let page_set_row = build_combo_row(&tr("Page Set"), &subset_labels, subset_sel);
+    let st = Rc::clone(state);
+    let range_err_c = range_err.clone();
+    page_set_row.connect_selected_notify(move |row| {
+        if st.rebuilding_options.get() {
+            return;
+        }
+        let idx = (row.selected() as usize).min(2);
+        st.options.borrow_mut().page_subset = subsets[idx];
+        recompute_sheets(&st, &range_err_c);
+    });
+    job_group.add(&page_set_row);
+
+    let reverse_row = adw::SwitchRow::builder()
+        .title(tr("Reverse Order"))
+        .subtitle(tr("Print pages from last to first"))
+        .active(opts.reverse_order)
+        .build();
+    let st = Rc::clone(state);
+    let range_err_c = range_err.clone();
+    reverse_row.connect_active_notify(move |row| {
+        if st.rebuilding_options.get() {
+            return;
+        }
+        st.options.borrow_mut().reverse_order = row.is_active();
+        recompute_sheets(&st, &range_err_c);
+    });
+    job_group.add(&reverse_row);
+
     prefs.add(&job_group);
 
     // 3. Printer IPP Options
@@ -1020,6 +1062,31 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
     });
     printer_opts_group.add(&media_row);
 
+    if !media_source_choices.is_empty() {
+        let tray_labels: Vec<String> = media_source_choices
+            .iter()
+            .map(|s| cups::friendly_media_source_ui_label(s))
+            .collect();
+        let tray_sel = opts
+            .media_source
+            .as_deref()
+            .and_then(|s| media_source_choices.iter().position(|x| x.eq_ignore_ascii_case(s)))
+            .unwrap_or(0);
+        let tray_row = build_combo_row(&tr("Paper Tray"), &tray_labels, tray_sel);
+        tray_row.set_sensitive(media_source_choices.len() > 1);
+        let st = Rc::clone(state);
+        tray_row.connect_selected_notify(move |row| {
+            if st.rebuilding_options.get() {
+                return;
+            }
+            let idx = row.selected() as usize;
+            if let Some(val) = st.media_source_choices.borrow().get(idx).cloned() {
+                st.options.borrow_mut().media_source = Some(val);
+            }
+        });
+        printer_opts_group.add(&tray_row);
+    }
+
     if !media_type_choices.is_empty() {
         let mt_labels: Vec<String> = media_type_choices
             .iter()
@@ -1042,6 +1109,24 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
             }
         });
         printer_opts_group.add(&mt_row);
+    }
+
+    if details.supports_borderless {
+        let borderless_row = adw::SwitchRow::builder()
+            .title(tr("Borderless"))
+            .subtitle(tr("Print to the edge of the paper"))
+            .active(opts.borderless)
+            .build();
+        let st = Rc::clone(state);
+        borderless_row.connect_active_notify(move |row| {
+            if st.rebuilding_options.get() {
+                return;
+            }
+            st.options.borrow_mut().borderless = row.is_active();
+            update_nav_and_summary(&st);
+            schedule_preview_render(&st);
+        });
+        printer_opts_group.add(&borderless_row);
     }
 
     let qual_labels: Vec<String> = quality_choices
@@ -1092,8 +1177,24 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
 
     prefs.add(&printer_opts_group);
 
-    // 4. Layout (Orientation & Scaling)
+    // 4. Layout (Pages per Sheet, Orientation & Scaling)
     let layout_group = adw::PreferencesGroup::builder().title(tr("Layout")).build();
+
+    let nups = [PagesPerSheet::One, PagesPerSheet::Two, PagesPerSheet::Four];
+    let nup_labels: Vec<String> = nups.iter().map(|n| n.ui_label()).collect();
+    let nup_sel = nups.iter().position(|&n| n == opts.pages_per_sheet).unwrap_or(0);
+    let nup_row = build_combo_row(&tr("Pages per Sheet"), &nup_labels, nup_sel);
+    let st = Rc::clone(state);
+    let range_err_c = range_err.clone();
+    nup_row.connect_selected_notify(move |row| {
+        if st.rebuilding_options.get() {
+            return;
+        }
+        let idx = (row.selected() as usize).min(2);
+        st.options.borrow_mut().pages_per_sheet = nups[idx];
+        recompute_sheets(&st, &range_err_c);
+    });
+    layout_group.add(&nup_row);
 
     let orients = [PageOrientation::Auto, PageOrientation::Portrait, PageOrientation::Landscape];
     let orient_labels: Vec<String> = orients.iter().map(|o| o.ui_label().to_string()).collect();
@@ -1127,17 +1228,31 @@ fn rebuild_options_ui(state: &Rc<PrintDialogState>) {
 
     prefs.add(&layout_group);
 
+    if let Err(e) = pdf::build_print_sheets(state.total_pdf_pages, &opts) {
+        let msg = if e.message == "No pages match the selected filter." {
+            tr("No pages match the selected filter.")
+        } else {
+            e.message
+        };
+        range_err.set_label(&msg);
+        range_err.set_visible(true);
+        state.range_invalid.set(true);
+    } else {
+        state.range_invalid.set(false);
+    }
+
     state.options_container.set_child(Some(&prefs));
     state.rebuilding_options.set(false);
 }
 
-fn apply_page_range(state: &Rc<PrintDialogState>, spec: &str, err_label: &gtk::Label) {
-    state.options.borrow_mut().page_range = spec.to_string();
-    match pdf::parse_page_range(spec, state.total_pdf_pages) {
-        Ok(pages) => {
+fn recompute_sheets(state: &Rc<PrintDialogState>, err_label: &gtk::Label) {
+    let opts = state.options.borrow().clone();
+    match pdf::build_print_sheets(state.total_pdf_pages, &opts) {
+        Ok(sheets) => {
+            state.range_invalid.set(false);
             err_label.set_visible(false);
-            *state.selected_pages.borrow_mut() = pages;
-            let len = state.selected_pages.borrow().len();
+            let len = sheets.len();
+            *state.sheets.borrow_mut() = sheets;
             if state.preview_pos.get() >= len {
                 state.preview_pos.set(len.saturating_sub(1));
             }
@@ -1145,10 +1260,39 @@ fn apply_page_range(state: &Rc<PrintDialogState>, spec: &str, err_label: &gtk::L
             schedule_preview_render(state);
         }
         Err(e) => {
-            err_label.set_label(&e.message);
+            state.range_invalid.set(true);
+            if e.message == "No pages match the selected filter." {
+                state.sheets.borrow_mut().clear();
+                state.preview_pos.set(0);
+                update_nav_and_summary(state);
+                err_label.set_label(&tr("No pages match the selected filter."));
+            } else {
+                err_label.set_label(&e.message);
+            }
             err_label.set_visible(true);
             state.print_btn.set_sensitive(false);
         }
+    }
+}
+
+fn apply_page_range(state: &Rc<PrintDialogState>, spec: &str, err_label: &gtk::Label) {
+    state.options.borrow_mut().page_range = spec.to_string();
+    recompute_sheets(state, err_label);
+}
+
+fn format_sheet_pages(pages: &[usize]) -> String {
+    match pages {
+        [] => String::new(),
+        [only] => (only + 1).to_string(),
+        [a, b] => format!("{}, {}", a + 1, b + 1),
+        many if many.windows(2).all(|w| w[1] == w[0] + 1) => {
+            format!("{}–{}", many[0] + 1, many[many.len() - 1] + 1)
+        }
+        many => many
+            .iter()
+            .map(|p| (p + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
     }
 }
 
@@ -1179,53 +1323,78 @@ fn active_sheet_dimensions(state: &PrintDialogState) -> (i32, i32, String) {
 }
 
 fn update_nav_and_summary(state: &Rc<PrintDialogState>) {
-    let selected = state.selected_pages.borrow();
-    let count = selected.len();
+    let sheets = state.sheets.borrow();
+    let count = sheets.len();
     let pos = state.preview_pos.get().min(count.saturating_sub(1));
     state.preview_pos.set(pos);
 
+    let opts = state.options.borrow().clone();
     if count == 0 {
         state.page_label.set_label(&tr("No pages"));
         state.prev_btn.set_sensitive(false);
         state.next_btn.set_sensitive(false);
         state.print_btn.set_sensitive(false);
     } else {
-        let pdf_page_1 = selected[pos] + 1;
         let pos_str = (pos + 1).to_string();
         let count_str = count.to_string();
-        let pdf_page_str = pdf_page_1.to_string();
-        let label = if count == state.total_pdf_pages && pdf_page_1 == pos + 1 {
-            tr_fmt(
-                "Page {pos} of {total}",
-                &[("pos", &pos_str), ("total", &count_str)],
-            )
+        let label = if opts.pages_per_sheet == PagesPerSheet::One {
+            let pdf_page_1 = sheets[pos][0] + 1;
+            let pdf_page_str = pdf_page_1.to_string();
+            if count == state.total_pdf_pages && pdf_page_1 == pos + 1 {
+                tr_fmt(
+                    "Page {pos} of {total}",
+                    &[("pos", &pos_str), ("total", &count_str)],
+                )
+            } else {
+                tr_fmt(
+                    "Page {pos} of {total} (PDF p. {pdf_page})",
+                    &[
+                        ("pos", &pos_str),
+                        ("total", &count_str),
+                        ("pdf_page", &pdf_page_str),
+                    ],
+                )
+            }
         } else {
+            let pages_str = format_sheet_pages(&sheets[pos]);
             tr_fmt(
-                "Page {pos} of {total} (PDF p. {pdf_page})",
+                "Sheet {pos} of {total} (PDF p. {pages})",
                 &[
                     ("pos", &pos_str),
                     ("total", &count_str),
-                    ("pdf_page", &pdf_page_str),
+                    ("pages", &pages_str),
                 ],
             )
         };
         state.page_label.set_label(&label);
         state.prev_btn.set_sensitive(pos > 0);
         state.next_btn.set_sensitive(pos + 1 < count);
-        state.print_btn.set_sensitive(!state.printing.get());
+        state
+            .print_btn
+            .set_sensitive(!state.printing.get() && !state.range_invalid.get());
     }
 
-    let opts = state.options.borrow().clone();
-    let copies = opts.copies.max(1) as usize;
-    let total_sheets = count * copies;
     if !state.printing.get() {
-        let total_sheets_str = total_sheets.to_string();
-        state.print_btn.set_label(&ntr_fmt(
-            "Print ({count} page)",
-            "Print ({count} pages)",
-            total_sheets as u64,
-            &[("count", &total_sheets_str)],
-        ));
+        let btn_label = if opts.pages_per_sheet == PagesPerSheet::One {
+            let total_pages = count * opts.copies.max(1) as usize;
+            let total_str = total_pages.to_string();
+            ntr_fmt(
+                "Print ({count} page)",
+                "Print ({count} pages)",
+                total_pages as u64,
+                &[("count", &total_str)],
+            )
+        } else {
+            let total_sheets = opts.sheet_count(count);
+            let total_str = total_sheets.to_string();
+            ntr_fmt(
+                "Print ({count} sheet)",
+                "Print ({count} sheets)",
+                total_sheets as u64,
+                &[("count", &total_str)],
+            )
+        };
+        state.print_btn.set_label(&btn_label);
     }
 
     let idx = *state.active_printer_idx.borrow();
@@ -1254,7 +1423,7 @@ fn update_nav_and_summary(state: &Rc<PrintDialogState>) {
         .map(cups::friendly_option_ui_label)
         .unwrap_or_else(|| cups::friendly_option_ui_label("auto"));
 
-    let base_summary = tr_fmt(
+    let mut summary_parts = vec![tr_fmt(
         "{path} · {dpi} dpi · {media} · {color}",
         &[
             ("path", &path_label),
@@ -1262,21 +1431,24 @@ fn update_nav_and_summary(state: &Rc<PrintDialogState>) {
             ("media", &media_label),
             ("color", &color_label),
         ],
-    );
-    let summary_text = if opts.is_duplex() && count > 0 {
+    )];
+    if opts.borderless && details.supports_borderless {
+        summary_parts.push(tr("Borderless"));
+    }
+    if opts.pages_per_sheet != PagesPerSheet::One {
+        summary_parts.push(opts.pages_per_sheet.ui_label());
+    }
+    if (opts.is_duplex() || opts.pages_per_sheet != PagesPerSheet::One) && count > 0 {
         let physical_sheets = opts.sheet_count(count);
         let sheets_str = physical_sheets.to_string();
-        let sheets_label = ntr_fmt(
+        summary_parts.push(ntr_fmt(
             "{count} sheet",
             "{count} sheets",
             physical_sheets as u64,
             &[("count", &sheets_str)],
-        );
-        format!("{base_summary} · {sheets_label}")
-    } else {
-        base_summary
-    };
-    state.summary_label.set_label(&summary_text);
+        ));
+    }
+    state.summary_label.set_label(&summary_parts.join(" · "));
 }
 
 fn apply_zoom(state: &Rc<PrintDialogState>) {
@@ -1344,16 +1516,16 @@ fn schedule_zoom_rerender(state: &Rc<PrintDialogState>) {
     if let Some(prev) = state.zoom_debounce_id.borrow_mut().take() {
         prev.remove();
     }
-    let selected = state.selected_pages.borrow();
-    if selected.is_empty() {
+    let sheets = state.sheets.borrow();
+    if sheets.is_empty() {
         return;
     }
-    let pos = state.preview_pos.get().min(selected.len() - 1);
-    let page_index = selected[pos];
-    drop(selected);
+    let pos = state.preview_pos.get().min(sheets.len() - 1);
+    let sheet_pages = sheets[pos].clone();
+    drop(sheets);
 
     let desired_dim = target_preview_dim_px(state);
-    if state.rendered_key.get() == (page_index, desired_dim) {
+    if *state.rendered_key.borrow() == (sheet_pages, desired_dim) {
         return;
     }
 
@@ -1366,13 +1538,13 @@ fn schedule_zoom_rerender(state: &Rc<PrintDialogState>) {
 }
 
 fn schedule_preview_render(state: &Rc<PrintDialogState>) {
-    let selected = state.selected_pages.borrow();
-    if selected.is_empty() {
+    let sheets = state.sheets.borrow();
+    if sheets.is_empty() {
         return;
     }
-    let pos = state.preview_pos.get().min(selected.len() - 1);
-    let page_index = selected[pos];
-    drop(selected);
+    let pos = state.preview_pos.get().min(sheets.len() - 1);
+    let sheet_pages = sheets[pos].clone();
+    drop(sheets);
 
     let max_dim_px = target_preview_dim_px(state);
     let generation = state.render_gen.get().wrapping_add(1);
@@ -1381,13 +1553,25 @@ fn schedule_preview_render(state: &Rc<PrintDialogState>) {
 
     let doc = Arc::clone(&state.doc);
     let opts = state.options.borrow().clone();
+    let idx = *state.active_printer_idx.borrow();
+    let margins = state.printers[idx]
+        .details
+        .effective_margins_mm100(opts.borderless);
     let (sheet_w, sheet_h, _) = active_sheet_dimensions(state);
+    let rendered_sheet_pages = sheet_pages.clone();
     let st = Rc::clone(state);
 
     bg::spawn_once(
         move || {
             let guard = doc.lock().unwrap();
-            guard.render_preview_page(page_index, sheet_w, sheet_h, max_dim_px as u32, &opts)
+            guard.render_preview_sheet(
+                &sheet_pages,
+                sheet_w,
+                sheet_h,
+                margins,
+                max_dim_px as u32,
+                &opts,
+            )
         },
         move |result| {
             if st.render_gen.get() != generation {
@@ -1395,7 +1579,7 @@ fn schedule_preview_render(state: &Rc<PrintDialogState>) {
             }
             st.preview_spinner.set_visible(false);
             if let Ok(page) = result {
-                st.rendered_key.set((page_index, max_dim_px));
+                *st.rendered_key.borrow_mut() = (rendered_sheet_pages, max_dim_px);
                 let texture = page.to_texture();
                 st.picture.set_paintable(Some(&texture));
                 apply_zoom(&st);
@@ -1417,7 +1601,7 @@ fn request_cancel_or_close(state: &Rc<PrintDialogState>) {
 }
 
 fn start_pdf_print(state: &Rc<PrintDialogState>) {
-    if state.printing.get() || state.selected_pages.borrow().is_empty() {
+    if state.printing.get() || state.sheets.borrow().is_empty() {
         return;
     }
     let cancel_flag = Arc::new(AtomicBool::new(false));
@@ -1586,7 +1770,7 @@ fn go_prev_page(state: &Rc<PrintDialogState>) {
 }
 
 fn go_next_page(state: &Rc<PrintDialogState>) {
-    let len = state.selected_pages.borrow().len();
+    let len = state.sheets.borrow().len();
     let pos = state.preview_pos.get();
     if pos + 1 < len {
         state.preview_pos.set(pos + 1);
@@ -1674,6 +1858,13 @@ mod tests {
             media_supported: None,
             media_ready: None,
             media_default: None,
+            media_sources: None,
+            media_source_default: None,
+            margin_top_mm100: None,
+            margin_bottom_mm100: None,
+            margin_left_mm100: None,
+            margin_right_mm100: None,
+            supports_borderless: false,
             pwg_raster_types: None,
             copies_max,
             supports_create_job: true,
@@ -1714,6 +1905,15 @@ mod tests {
         assert_eq!(clamp_pan_offset(200.0, -250.0, 0.0, 800.0, 500.0), 300.0);
         // Non-scrollable viewport always clamps at lower bound
         assert_eq!(clamp_pan_offset(0.0, -50.0, 0.0, 400.0, 500.0), 0.0);
+    }
+
+    #[test]
+    fn test_format_sheet_pages() {
+        assert_eq!(format_sheet_pages(&[]), "");
+        assert_eq!(format_sheet_pages(&[0]), "1");
+        assert_eq!(format_sheet_pages(&[0, 1]), "1, 2");
+        assert_eq!(format_sheet_pages(&[0, 1, 2, 3]), "1–4");
+        assert_eq!(format_sheet_pages(&[0, 2, 4]), "1, 3, 5");
     }
 
     #[test]

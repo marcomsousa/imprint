@@ -17,7 +17,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_imprint");
@@ -47,6 +47,10 @@ enum Kind {
     MonoUrf,
     /// Direct PDF only, color, duplex.
     PdfOnly,
+    /// PWG Raster + URF + JPEG, color, duplex, multi-tray + borderless (0 margins on all 4 sides).
+    BorderlessTrays,
+    /// PWG Raster + URF + JPEG, color, duplex, fixed 423 mm/100 margins, no media-source-supported.
+    MarginedNoSource,
 }
 
 struct MockPrinter {
@@ -120,20 +124,188 @@ fn run_ok(mut cmd: Command) -> String {
 }
 
 impl MockPrinter {
+    fn attr_conf_for(kind: Kind) -> Option<(&'static str, &'static str)> {
+        match kind {
+            Kind::BorderlessTrays => Some((
+                "Imprint Mock Borderless Trays",
+                "\
+ATTR boolean color-supported true
+ATTR integer copies-default 1
+ATTR rangeOfInteger copies-supported 1-99
+ATTR mimeMediaType document-format-default image/pwg-raster
+ATTR mimeMediaType document-format-supported image/pwg-raster,image/urf,image/jpeg
+ATTR integer pages-per-minute 20
+ATTR integer pages-per-minute-color 10
+ATTR keyword sides-default one-sided
+ATTR keyword sides-supported one-sided,two-sided-long-edge,two-sided-short-edge
+ATTR keyword print-color-mode-default auto
+ATTR keyword print-color-mode-supported auto,color,monochrome
+ATTR enum print-quality-default 4
+ATTR enum print-quality-supported 3,4,5
+ATTR resolution printer-resolution-default 300dpi
+ATTR resolution printer-resolution-supported 300dpi,600dpi
+ATTR enum orientation-requested-default 3
+ATTR enum orientation-requested-supported 3,4,5,6
+ATTR keyword media-default iso_a4_210x297mm
+ATTR keyword media-ready iso_a4_210x297mm,na_letter_8.5x11in
+ATTR keyword media-supported iso_a4_210x297mm,na_letter_8.5x11in
+ATTR collection media-size-supported {
+    MEMBER integer x-dimension 21000
+    MEMBER integer y-dimension 29700
+},{
+    MEMBER integer x-dimension 21590
+    MEMBER integer y-dimension 27940
+}
+ATTR keyword media-type-supported stationery,photographic-glossy
+ATTR keyword media-source-supported main,alternate,manual,photo,rear
+ATTR integer media-top-margin-supported 0,423
+ATTR integer media-bottom-margin-supported 0,423
+ATTR integer media-left-margin-supported 0,423
+ATTR integer media-right-margin-supported 0,423
+ATTR collection media-col-default {
+    MEMBER integer media-bottom-margin 423
+    MEMBER integer media-left-margin 423
+    MEMBER integer media-right-margin 423
+    MEMBER collection media-size {
+        MEMBER integer x-dimension 21000
+        MEMBER integer y-dimension 29700
+    }
+    MEMBER keyword media-source main
+    MEMBER integer media-top-margin 423
+    MEMBER keyword media-type stationery
+}
+ATTR collection media-col-ready {
+    MEMBER integer media-bottom-margin 423
+    MEMBER integer media-left-margin 423
+    MEMBER integer media-right-margin 423
+    MEMBER collection media-size {
+        MEMBER integer x-dimension 21000
+        MEMBER integer y-dimension 29700
+    }
+    MEMBER keyword media-source main
+    MEMBER integer media-top-margin 423
+    MEMBER keyword media-type stationery
+},{
+    MEMBER integer media-bottom-margin 423
+    MEMBER integer media-left-margin 423
+    MEMBER integer media-right-margin 423
+    MEMBER collection media-size {
+        MEMBER integer x-dimension 21590
+        MEMBER integer y-dimension 27940
+    }
+    MEMBER keyword media-source alternate
+    MEMBER integer media-top-margin 423
+    MEMBER keyword media-type stationery
+}
+ATTR collection media-col-database {
+    MEMBER collection media-size {
+        MEMBER integer x-dimension 21000
+        MEMBER integer y-dimension 29700
+    }
+},{
+    MEMBER collection media-size {
+        MEMBER integer x-dimension 21590
+        MEMBER integer y-dimension 27940
+    }
+}
+ATTR octetString printer-input-tray
+     \"type=sheetFeedAutoRemovableTray;mediafeed=0;mediaxfeed=0;maxcapacity=250;level=-2;status=0;name=main\",
+     \"type=sheetFeedAutoRemovableTray;mediafeed=0;mediaxfeed=0;maxcapacity=250;level=-2;status=0;name=alternate\",
+     \"type=sheetFeedManual;mediafeed=0;mediaxfeed=0;maxcapacity=1;level=-2;status=0;name=manual\",
+     \"type=sheetFeedAutoRemovableTray;mediafeed=0;mediaxfeed=0;maxcapacity=20;level=-2;status=0;name=photo\",
+     \"type=sheetFeedManual;mediafeed=0;mediaxfeed=0;maxcapacity=1;level=-2;status=0;name=rear\"
+ATTR text printer-make-and-model \"Imprint Mock Borderless Trays\"
+",
+            )),
+            Kind::MarginedNoSource => Some((
+                "Imprint Mock Margined NoSource",
+                "\
+ATTR boolean color-supported true
+ATTR integer copies-default 1
+ATTR rangeOfInteger copies-supported 1-99
+ATTR mimeMediaType document-format-default image/pwg-raster
+ATTR mimeMediaType document-format-supported image/pwg-raster,image/urf,image/jpeg
+ATTR integer pages-per-minute 20
+ATTR integer pages-per-minute-color 10
+ATTR keyword sides-default one-sided
+ATTR keyword sides-supported one-sided,two-sided-long-edge,two-sided-short-edge
+ATTR keyword print-color-mode-default auto
+ATTR keyword print-color-mode-supported auto,color,monochrome
+ATTR enum print-quality-default 4
+ATTR enum print-quality-supported 3,4,5
+ATTR resolution printer-resolution-default 300dpi
+ATTR resolution printer-resolution-supported 300dpi,600dpi
+ATTR enum orientation-requested-default 3
+ATTR enum orientation-requested-supported 3,4,5,6
+ATTR keyword media-default iso_a4_210x297mm
+ATTR keyword media-ready iso_a4_210x297mm
+ATTR keyword media-supported iso_a4_210x297mm,na_letter_8.5x11in
+ATTR collection media-size-supported {
+    MEMBER integer x-dimension 21000
+    MEMBER integer y-dimension 29700
+},{
+    MEMBER integer x-dimension 21590
+    MEMBER integer y-dimension 27940
+}
+ATTR keyword media-type-supported stationery
+ATTR integer media-top-margin-supported 423
+ATTR integer media-bottom-margin-supported 423
+ATTR integer media-left-margin-supported 423
+ATTR integer media-right-margin-supported 423
+ATTR collection media-col-default {
+    MEMBER integer media-bottom-margin 423
+    MEMBER integer media-left-margin 423
+    MEMBER integer media-right-margin 423
+    MEMBER collection media-size {
+        MEMBER integer x-dimension 21000
+        MEMBER integer y-dimension 29700
+    }
+    MEMBER integer media-top-margin 423
+    MEMBER keyword media-type stationery
+}
+ATTR collection media-col-ready {
+    MEMBER integer media-bottom-margin 423
+    MEMBER integer media-left-margin 423
+    MEMBER integer media-right-margin 423
+    MEMBER collection media-size {
+        MEMBER integer x-dimension 21000
+        MEMBER integer y-dimension 29700
+    }
+    MEMBER integer media-top-margin 423
+    MEMBER keyword media-type stationery
+}
+ATTR text printer-make-and-model \"Imprint Mock Margined NoSource\"
+",
+            )),
+            _ => None,
+        }
+    }
+
     fn start(kind: Kind) -> Self {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let (model, formats, extra): (&str, &str, &[&str]) = match kind {
+        let attr_conf = Self::attr_conf_for(kind);
+        type LegacyPrinterArgs<'a> = (&'a str, &'a str, &'a [&'a str]);
+        let (model_label, legacy_args): (String, Option<LegacyPrinterArgs<'_>>) = match kind {
             Kind::Color => (
-                "Mock Color ET-3850",
-                "image/pwg-raster,image/urf,image/jpeg",
-                &["-k", "-2", "-s", "20,10"],
+                "Imprint Mock Color ET-3850".to_string(),
+                Some((
+                    "Mock Color ET-3850",
+                    "image/pwg-raster,image/urf,image/jpeg",
+                    &["-k", "-2", "-s", "20,10"],
+                )),
             ),
-            Kind::MonoUrf => ("Mock Mono URF", "image/urf", &["-k", "-s", "20"]),
+            Kind::MonoUrf => (
+                "Imprint Mock Mono URF".to_string(),
+                Some(("Mock Mono URF", "image/urf", &["-k", "-s", "20"])),
+            ),
             Kind::PdfOnly => (
-                "Mock Direct PDF",
-                "application/pdf",
-                &["-k", "-2", "-s", "20,10"],
+                "Imprint Mock Direct PDF".to_string(),
+                Some(("Mock Direct PDF", "application/pdf", &["-k", "-2", "-s", "20,10"])),
             ),
+            Kind::BorderlessTrays | Kind::MarginedNoSource => {
+                let (m, _) = attr_conf.expect("attr conf");
+                (m.to_string(), None)
+            }
         };
         let name = format!("Imprint Mock {n} {}", std::process::id());
 
@@ -164,16 +336,23 @@ impl MockPrinter {
                     cmd.env(key, val);
                 }
             }
-            let child = cmd
-                .args(["-v", "-n", "localhost", "-p", &port.to_string(), "-d"])
+            cmd.args(["-v", "-n", "localhost", "-p", &port.to_string(), "-d"])
                 .arg(&spool)
                 .arg("-K")
                 .arg(&keystore)
                 .args(["-D", "file:///dev/null"])
                 .arg("-c")
-                .arg(&hook_path)
-                .args(extra)
-                .args(["-M", "Imprint", "-m", model, "-f", formats])
+                .arg(&hook_path);
+            if let Some((model, formats, extra)) = legacy_args {
+                cmd.args(extra)
+                    .args(["-M", "Imprint", "-m", model, "-f", formats]);
+            } else if let Some((_, conf_body)) = attr_conf {
+                // libcups 3.0.5 forbids combining -a with -2/-f/-m/-M/-s.
+                let conf_path = dir.join("attrs.conf");
+                fs::write(&conf_path, conf_body).expect("write ippeveprinter attrs.conf");
+                cmd.arg("-k").arg("-a").arg(&conf_path);
+            }
+            let child = cmd
                 .arg(&name)
                 .stdout(log.try_clone().expect("clone log"))
                 .stderr(log)
@@ -186,7 +365,7 @@ impl MockPrinter {
                 uri: format!("ipp://127.0.0.1:{port}/ipp/print"),
                 ipps_uri: format!("ipps://127.0.0.1:{port}/ipp/print"),
                 name: name.clone(),
-                model: format!("Imprint {model}"),
+                model: model_label.clone(),
             };
             if printer.wait_ready() {
                 return printer;
@@ -303,6 +482,237 @@ fn fixture(name: &str) -> PathBuf {
         .join("tests")
         .join("fixtures")
         .join(name)
+}
+
+/// Writes a valid 4-page full-bleed A4 (595x842 pt) PDF with vivid distinct solid colors:
+/// page 1 = red, page 2 = green, page 3 = blue, page 4 = yellow.
+fn write_color_4p_pdf(path: &Path) -> PathBuf {
+    let page_colors = [
+        (1.0, 0.0, 0.0), // Page 1: Red
+        (0.0, 1.0, 0.0), // Page 2: Green
+        (0.0, 0.0, 1.0), // Page 3: Blue
+        (1.0, 1.0, 0.0), // Page 4: Yellow
+    ];
+    let mut pdf = Vec::from(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".as_slice());
+    let mut offsets = vec![0usize]; // object 0 unused
+
+    let push_obj = |buf: &mut Vec<u8>, offs: &mut Vec<usize>, id: usize, body: &str| {
+        assert_eq!(offs.len(), id);
+        offs.push(buf.len());
+        buf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    };
+
+    push_obj(&mut pdf, &mut offsets, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    push_obj(
+        &mut pdf,
+        &mut offsets,
+        2,
+        "<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R 9 0 R] /Count 4 >>",
+    );
+    for (i, (r, g, b)) in page_colors.iter().enumerate() {
+        let page_id = 3 + i * 2;
+        let stream_id = page_id + 1;
+        push_obj(
+            &mut pdf,
+            &mut offsets,
+            page_id,
+            &format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {stream_id} 0 R /Resources << >> >>"
+            ),
+        );
+        let content = format!("{r:.1} {g:.1} {b:.1} rg 0 0 595 842 re f\n");
+        push_obj(
+            &mut pdf,
+            &mut offsets,
+            stream_id,
+            &format!(
+                "<< /Length {} >>\nstream\n{content}endstream",
+                content.len()
+            ),
+        );
+    }
+
+    let xref_pos = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n", offsets.len()).as_bytes());
+    pdf.extend_from_slice(b"0000000000 65535 f \n");
+    for off in offsets.iter().skip(1) {
+        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+            offsets.len()
+        )
+        .as_bytes(),
+    );
+    fs::write(path, pdf).expect("write synthetic color-4p.pdf");
+    path.to_path_buf()
+}
+
+fn decode_packbits_page(
+    data: &[u8],
+    pos: &mut usize,
+    height: u32,
+    bytes_per_line: usize,
+    pixel_bytes: usize,
+    mut on_row: impl FnMut(u32, &[u8]),
+) -> Result<(), String> {
+    if pixel_bytes == 0 || bytes_per_line == 0 {
+        return Err("invalid zero pixel_bytes or bytes_per_line".to_string());
+    }
+    let mut line_buf = vec![0u8; bytes_per_line];
+    let mut rows_done: u32 = 0;
+    while rows_done < height {
+        let repeat = *data
+            .get(*pos)
+            .ok_or_else(|| format!("unexpected EOF reading row repeat at offset {}", *pos))?
+            as u32;
+        *pos += 1;
+
+        let mut line_bytes: usize = 0;
+        while line_bytes < bytes_per_line {
+            let ctrl = *data
+                .get(*pos)
+                .ok_or_else(|| format!("unexpected EOF reading packbits ctrl at offset {}", *pos))?
+                as i8;
+            *pos += 1;
+
+            if ctrl >= 0 {
+                let count = (ctrl as usize) + 1;
+                let px = data
+                    .get(*pos..*pos + pixel_bytes)
+                    .ok_or_else(|| format!("truncated repeated pixel at offset {}", *pos))?;
+                *pos += pixel_bytes;
+                let next = line_bytes
+                    .checked_add(count * pixel_bytes)
+                    .ok_or_else(|| "scanline byte overflow".to_string())?;
+                if next > bytes_per_line {
+                    return Err(format!(
+                        "decoded scanline overflowed bytes_per_line ({next} > {bytes_per_line})"
+                    ));
+                }
+                for c in 0..count {
+                    let dst = line_bytes + c * pixel_bytes;
+                    line_buf[dst..dst + pixel_bytes].copy_from_slice(px);
+                }
+                line_bytes = next;
+            } else {
+                let count = (-(ctrl as i16) + 1) as usize;
+                let span = count * pixel_bytes;
+                let src = data
+                    .get(*pos..*pos + span)
+                    .ok_or_else(|| format!("truncated literal pixels at offset {}", *pos))?;
+                *pos += span;
+                let next = line_bytes
+                    .checked_add(span)
+                    .ok_or_else(|| "scanline byte overflow".to_string())?;
+                if next > bytes_per_line {
+                    return Err(format!(
+                        "decoded scanline overflowed bytes_per_line ({next} > {bytes_per_line})"
+                    ));
+                }
+                line_buf[line_bytes..next].copy_from_slice(src);
+                line_bytes = next;
+            }
+        }
+        for r in 0..=repeat {
+            on_row(rows_done + r, &line_buf);
+        }
+        rows_done = rows_done
+            .checked_add(repeat + 1)
+            .ok_or_else(|| "row counter overflow".to_string())?;
+    }
+    if rows_done != height {
+        return Err(format!(
+            "decoded row count mismatch ({rows_done} != {height})"
+        ));
+    }
+    Ok(())
+}
+
+type SampledPwgPage = (PwgPageHeader, Vec<[u8; 3]>);
+
+/// Samples specific `(x, y)` coordinates from every page in a 24-bpp PWG Raster stream
+/// using O(width) memory.
+fn sample_pwg_raster_rgb(
+    data: &[u8],
+    coords_for_page: impl Fn(&PwgPageHeader) -> Vec<(u32, u32)>,
+) -> Result<Vec<SampledPwgPage>, String> {
+    if !data.starts_with(PWG_MAGIC) {
+        return Err("missing RaS2 magic header".to_string());
+    }
+    let mut pos = PWG_MAGIC.len();
+    let mut out = Vec::new();
+    while pos < data.len() {
+        let hdr = data
+            .get(pos..pos + 1796)
+            .ok_or_else(|| format!("truncated PWG page header at offset {pos}"))?;
+        let page = PwgPageHeader {
+            duplex: read_be_u32(hdr, 272)?,
+            xdpi: read_be_u32(hdr, 276)?,
+            ydpi: read_be_u32(hdr, 280)?,
+            tumble: read_be_u32(hdr, 368)?,
+            width: read_be_u32(hdr, 372)?,
+            height: read_be_u32(hdr, 376)?,
+            bits_per_color: read_be_u32(hdr, 384)?,
+            bits_per_pixel: read_be_u32(hdr, 388)?,
+            bytes_per_line: read_be_u32(hdr, 392)?,
+            color_space: read_be_u32(hdr, 400)?,
+            total_page_count: read_be_u32(hdr, 452)?,
+        };
+        if page.bits_per_pixel != 24 {
+            return Err(format!(
+                "expected 24-bpp PWG raster for RGB sampling, got {}",
+                page.bits_per_pixel
+            ));
+        }
+        pos += 1796;
+        let coords = coords_for_page(&page);
+        let mut samples = vec![[0u8; 3]; coords.len()];
+        decode_packbits_page(
+            data,
+            &mut pos,
+            page.height,
+            page.bytes_per_line as usize,
+            3,
+            |y, row| {
+                for (i, &(sx, sy)) in coords.iter().enumerate() {
+                    if sy == y {
+                        let off = (sx as usize) * 3;
+                        samples[i] = [row[off], row[off + 1], row[off + 2]];
+                    }
+                }
+            },
+        )?;
+        out.push((page, samples));
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PageColor {
+    White,
+    Red,
+    Green,
+    Blue,
+    Yellow,
+}
+
+fn classify_rgb(rgb: [u8; 3]) -> PageColor {
+    let [r, g, b] = rgb;
+    if r >= 235 && g >= 235 && b >= 235 {
+        PageColor::White
+    } else if r >= 200 && g <= 55 && b <= 55 {
+        PageColor::Red
+    } else if r <= 55 && g >= 200 && b <= 55 {
+        PageColor::Green
+    } else if r <= 55 && g <= 55 && b >= 200 {
+        PageColor::Blue
+    } else if r >= 200 && g >= 200 && b <= 55 {
+        PageColor::Yellow
+    } else {
+        panic!("unexpected sampled RGB pixel {rgb:?}");
+    }
 }
 
 fn assert_png(path: &Path) {
@@ -1407,5 +1817,570 @@ fn direct_pdf_forwards_orientation_and_scaling_and_page_ranges() {
         env.get("IPP_PAGE_RANGES").map(String::as_str),
         Some("1-2"),
         "env={env:?}"
+    );
+}
+
+// --- Issue #36: Paper trays, borderless/margins, N-up, odd/even, reverse -------------
+
+#[test]
+fn probe_borderless_trays_and_margined_no_source() {
+    if !mock_available() {
+        return;
+    }
+    let full = MockPrinter::start(Kind::BorderlessTrays);
+    let full_details =
+        imprint::cups::probe_printer(&full.uri, None, 5000).expect("probe borderless+trays");
+    assert_eq!(
+        full_details.supported_media_sources(),
+        vec!["main", "alternate", "manual", "photo", "rear"]
+    );
+    assert_eq!(full_details.media_source_default.as_deref(), Some("main"));
+    assert!(full_details.supports_borderless);
+    assert_eq!(
+        full_details.hardware_margins_mm100(),
+        imprint::cups::PageMarginsMm100 {
+            top: 423,
+            bottom: 423,
+            left: 423,
+            right: 423,
+        }
+    );
+    assert_eq!(
+        full_details.effective_margins_mm100(true),
+        imprint::cups::PageMarginsMm100::ZERO
+    );
+    assert_eq!(
+        full_details.effective_margins_mm100(false),
+        imprint::cups::PageMarginsMm100 {
+            top: 423,
+            bottom: 423,
+            left: 423,
+            right: 423,
+        }
+    );
+
+    let margined = MockPrinter::start(Kind::MarginedNoSource);
+    let margined_details =
+        imprint::cups::probe_printer(&margined.uri, None, 5000).expect("probe margined no-source");
+    assert!(
+        margined_details.supported_media_sources().is_empty(),
+        "expected no media sources, got {:?}",
+        margined_details.supported_media_sources()
+    );
+    assert_eq!(margined_details.media_source_default, None);
+    assert!(!margined_details.supports_borderless);
+    assert_eq!(
+        margined_details.hardware_margins_mm100(),
+        imprint::cups::PageMarginsMm100 {
+            top: 423,
+            bottom: 423,
+            left: 423,
+            right: 423,
+        }
+    );
+    assert_eq!(
+        margined_details.effective_margins_mm100(true),
+        imprint::cups::PageMarginsMm100 {
+            top: 423,
+            bottom: 423,
+            left: 423,
+            right: 423,
+        }
+    );
+}
+
+#[test]
+fn print_pdf_forwards_media_source_and_borderless_margins_in_media_col() {
+    if !mock_available() {
+        return;
+    }
+    let p = MockPrinter::start(Kind::BorderlessTrays);
+    let details = imprint::cups::probe_printer(&p.uri, None, 5000).expect("probe borderless+trays");
+    let pdf_path = write_color_4p_pdf(&p.dir.join("color-4p.pdf"));
+    let doc = Arc::new(Mutex::new(
+        imprint::pdf::PdfDocument::open(&pdf_path).expect("open color-4p.pdf"),
+    ));
+
+    let mut opts = imprint::cups::PrintJobOptions::from_printer_details(&details);
+    opts.page_range = "1".to_string();
+    opts.media = Some("iso_a4_210x297mm".to_string());
+    opts.media_type = Some("photographic-glossy".to_string());
+    opts.media_source = Some("photo".to_string());
+    opts.borderless = true;
+    opts.color_mode = Some("color".to_string());
+    opts.resolution_dpi = Some(300);
+
+    let cancel = AtomicBool::new(false);
+    let summary = imprint::pdf::print_pdf_document(
+        &p.uri,
+        None,
+        Some(&details),
+        &doc,
+        Some(&pdf_path),
+        "borderless-photo.pdf",
+        false,
+        &opts,
+        false,
+        None,
+        &cancel,
+        &mut |_, _| {},
+    )
+    .expect("submit borderless photo tray job");
+    assert_eq!(summary.result.job_id, 1);
+
+    let env = p.wait_job_env(1);
+    assert!(
+        !env.contains_key("IPP_MEDIA"),
+        "must not emit bare media alongside media-col: env={env:?}"
+    );
+    let media_col = env
+        .get("IPP_MEDIA_COL")
+        .unwrap_or_else(|| panic!("expected IPP_MEDIA_COL in env={env:?}"));
+    for needle in [
+        "media-source=photo",
+        "media-type=photographic-glossy",
+        "media-top-margin=0",
+        "media-bottom-margin=0",
+        "media-left-margin=0",
+        "media-right-margin=0",
+        "21000",
+        "29700",
+    ] {
+        assert!(
+            media_col.contains(needle),
+            "expected {needle:?} in IPP_MEDIA_COL={media_col:?}"
+        );
+    }
+}
+
+#[test]
+fn non_borderless_honors_hardware_margins_and_borderless_fills_edges() {
+    if !mock_available() {
+        return;
+    }
+    let edge_coords = |hdr: &PwgPageHeader| {
+        let w = hdr.width;
+        let h = hdr.height;
+        vec![
+            (w / 2, h / 2), // 0: center
+            (w / 2, 2),     // 1: top edge
+            (w / 2, h - 3), // 2: bottom edge
+            (2, h / 2),     // 3: left edge
+            (w - 3, h / 2), // 4: right edge
+            (w / 2, 30),    // 5: inside 423mm100 (~50px @ 300dpi) top margin
+            (w / 2, h - 31),// 6: inside bottom margin
+            (30, h / 2),    // 7: inside left margin
+            (w - 31, h / 2),// 8: inside right margin
+        ]
+    };
+
+    // 1. Non-borderless printer clamps borderless=true back to hardware margins (423mm100).
+    let margined = MockPrinter::start(Kind::MarginedNoSource);
+    let margined_det =
+        imprint::cups::probe_printer(&margined.uri, None, 5000).expect("probe margined");
+    let pdf_m = write_color_4p_pdf(&margined.dir.join("color-4p.pdf"));
+    let doc_m = Arc::new(Mutex::new(
+        imprint::pdf::PdfDocument::open(&pdf_m).expect("open color-4p.pdf"),
+    ));
+    let mut opts_m = imprint::cups::PrintJobOptions::from_printer_details(&margined_det);
+    opts_m.page_range = "1".to_string();
+    opts_m.borderless = true; // must be clamped because supports_borderless == false
+    opts_m.color_mode = Some("color".to_string());
+    opts_m.scaling = imprint::cups::PageScaling::FitToPage;
+    opts_m.resolution_dpi = Some(300);
+    let cancel = AtomicBool::new(false);
+    imprint::pdf::print_pdf_document(
+        &margined.uri,
+        None,
+        Some(&margined_det),
+        &doc_m,
+        Some(&pdf_m),
+        "clamped-margin.pdf",
+        false,
+        &opts_m,
+        false,
+        None,
+        &cancel,
+        &mut |_, _| {},
+    )
+    .expect("print clamped margined page");
+    let raw_m = fs::read(margined.last_spool_file()).expect("read margined spool");
+    let pages_m = sample_pwg_raster_rgb(&raw_m, edge_coords).expect("sample margined raster");
+    assert_eq!(pages_m.len(), 1);
+    let sm = &pages_m[0].1;
+    assert_eq!(classify_rgb(sm[0]), PageColor::Red, "center should be red: {sm:?}");
+    for i in 1..sm.len() {
+        assert_eq!(
+            classify_rgb(sm[i]),
+            PageColor::White,
+            "clamped non-borderless margin sample[{i}] should be white: {sm:?}"
+        );
+    }
+
+    // 2. Borderless printer: borderless=false leaves margins white; borderless=true fills edges.
+    let full = MockPrinter::start(Kind::BorderlessTrays);
+    let full_det = imprint::cups::probe_printer(&full.uri, None, 5000).expect("probe borderless");
+    let pdf_f = write_color_4p_pdf(&full.dir.join("color-4p.pdf"));
+    let doc_f = Arc::new(Mutex::new(
+        imprint::pdf::PdfDocument::open(&pdf_f).expect("open color-4p.pdf"),
+    ));
+
+    let mut opts_off = imprint::cups::PrintJobOptions::from_printer_details(&full_det);
+    opts_off.page_range = "1".to_string();
+    opts_off.borderless = false;
+    opts_off.color_mode = Some("color".to_string());
+    opts_off.scaling = imprint::cups::PageScaling::FitToPage;
+    opts_off.resolution_dpi = Some(300);
+    imprint::pdf::print_pdf_document(
+        &full.uri,
+        None,
+        Some(&full_det),
+        &doc_f,
+        Some(&pdf_f),
+        "borderless-off.pdf",
+        false,
+        &opts_off,
+        false,
+        None,
+        &cancel,
+        &mut |_, _| {},
+    )
+    .expect("print borderless=false");
+    let raw_off = fs::read(full.last_spool_file()).expect("read borderless-off spool");
+    let pages_off = sample_pwg_raster_rgb(&raw_off, edge_coords).expect("sample borderless-off");
+    assert_eq!(classify_rgb(pages_off[0].1[0]), PageColor::Red);
+    for i in 1..pages_off[0].1.len() {
+        assert_eq!(
+            classify_rgb(pages_off[0].1[i]),
+            PageColor::White,
+            "borderless=false margin sample[{i}] should be white: {:?}",
+            pages_off[0].1
+        );
+    }
+
+    let mut opts_on = opts_off;
+    opts_on.borderless = true;
+    imprint::pdf::print_pdf_document(
+        &full.uri,
+        None,
+        Some(&full_det),
+        &doc_f,
+        Some(&pdf_f),
+        "borderless-on.pdf",
+        false,
+        &opts_on,
+        false,
+        None,
+        &cancel,
+        &mut |_, _| {},
+    )
+    .expect("print borderless=true");
+    let raw_on = fs::read(full.last_spool_file()).expect("read borderless-on spool");
+    let pages_on = sample_pwg_raster_rgb(&raw_on, edge_coords).expect("sample borderless-on");
+    for i in 0..pages_on[0].1.len() {
+        assert_eq!(
+            classify_rgb(pages_on[0].1[i]),
+            PageColor::Red,
+            "borderless=true edge sample[{i}] should be red: {:?}",
+            pages_on[0].1
+        );
+    }
+}
+
+#[test]
+fn nup_two_up_and_four_up_render_expected_sheets_and_cell_colors() {
+    if !mock_available() {
+        return;
+    }
+    let p = MockPrinter::start(Kind::BorderlessTrays);
+    let details = imprint::cups::probe_printer(&p.uri, None, 5000).expect("probe borderless");
+    let pdf_path = write_color_4p_pdf(&p.dir.join("color-4p.pdf"));
+    let doc = Arc::new(Mutex::new(
+        imprint::pdf::PdfDocument::open(&pdf_path).expect("open color-4p.pdf"),
+    ));
+    let cancel = AtomicBool::new(false);
+
+    // 2-up on portrait A4 => 1 col x 2 rows (top, bottom)
+    let mut opts_2 = imprint::cups::PrintJobOptions::from_printer_details(&details);
+    opts_2.pages_per_sheet = imprint::cups::PagesPerSheet::Two;
+    opts_2.color_mode = Some("color".to_string());
+    opts_2.borderless = true;
+    opts_2.resolution_dpi = Some(300);
+    let sum_2 = imprint::pdf::print_pdf_document(
+        &p.uri,
+        None,
+        Some(&details),
+        &doc,
+        Some(&pdf_path),
+        "nup-2.pdf",
+        false,
+        &opts_2,
+        false,
+        None,
+        &cancel,
+        &mut |_, _| {},
+    )
+    .expect("print 2-up");
+    assert_eq!(sum_2.pages_printed, 4);
+    assert_eq!(sum_2.total_sheets, 2);
+
+    let raw_2 = fs::read(p.last_spool_file()).expect("read 2-up spool");
+    let pages_2 = sample_pwg_raster_rgb(&raw_2, |h| {
+        vec![(h.width / 2, h.height / 4), (h.width / 2, (3 * h.height) / 4)]
+    })
+    .expect("sample 2-up");
+    assert_eq!(pages_2.len(), 2);
+    assert_eq!(
+        [classify_rgb(pages_2[0].1[0]), classify_rgb(pages_2[0].1[1])],
+        [PageColor::Red, PageColor::Green]
+    );
+    assert_eq!(
+        [classify_rgb(pages_2[1].1[0]), classify_rgb(pages_2[1].1[1])],
+        [PageColor::Blue, PageColor::Yellow]
+    );
+
+    // 4-up on portrait A4 => 2 cols x 2 rows (TL, TR, BL, BR)
+    let mut opts_4 = opts_2;
+    opts_4.pages_per_sheet = imprint::cups::PagesPerSheet::Four;
+    let sum_4 = imprint::pdf::print_pdf_document(
+        &p.uri,
+        None,
+        Some(&details),
+        &doc,
+        Some(&pdf_path),
+        "nup-4.pdf",
+        false,
+        &opts_4,
+        false,
+        None,
+        &cancel,
+        &mut |_, _| {},
+    )
+    .expect("print 4-up");
+    assert_eq!(sum_4.pages_printed, 4);
+    assert_eq!(sum_4.total_sheets, 1);
+
+    let raw_4 = fs::read(p.last_spool_file()).expect("read 4-up spool");
+    let pages_4 = sample_pwg_raster_rgb(&raw_4, |h| {
+        vec![
+            (h.width / 4, h.height / 4),
+            ((3 * h.width) / 4, h.height / 4),
+            (h.width / 4, (3 * h.height) / 4),
+            ((3 * h.width) / 4, (3 * h.height) / 4),
+        ]
+    })
+    .expect("sample 4-up");
+    assert_eq!(pages_4.len(), 1);
+    assert_eq!(
+        [
+            classify_rgb(pages_4[0].1[0]),
+            classify_rgb(pages_4[0].1[1]),
+            classify_rgb(pages_4[0].1[2]),
+            classify_rgb(pages_4[0].1[3]),
+        ],
+        [
+            PageColor::Red,
+            PageColor::Green,
+            PageColor::Blue,
+            PageColor::Yellow,
+        ]
+    );
+}
+
+#[test]
+fn page_subset_reverse_and_combined_nup_pipeline() {
+    if !mock_available() {
+        return;
+    }
+    let p = MockPrinter::start(Kind::BorderlessTrays);
+    let details = imprint::cups::probe_printer(&p.uri, None, 5000).expect("probe borderless");
+    let pdf_path = write_color_4p_pdf(&p.dir.join("color-4p.pdf"));
+    let doc = Arc::new(Mutex::new(
+        imprint::pdf::PdfDocument::open(&pdf_path).expect("open color-4p.pdf"),
+    ));
+    let cancel = AtomicBool::new(false);
+    let center = |h: &PwgPageHeader| vec![(h.width / 2, h.height / 2)];
+    let two_up_cells = |h: &PwgPageHeader| {
+        vec![(h.width / 2, h.height / 4), (h.width / 2, (3 * h.height) / 4)]
+    };
+
+    // Odd => [Red, Blue]
+    let mut opts_odd = imprint::cups::PrintJobOptions::from_printer_details(&details);
+    opts_odd.page_subset = imprint::cups::PageSubset::Odd;
+    opts_odd.color_mode = Some("color".to_string());
+    opts_odd.borderless = true;
+    opts_odd.resolution_dpi = Some(300);
+    imprint::pdf::print_pdf_document(
+        &p.uri, None, Some(&details), &doc, Some(&pdf_path), "odd.pdf", false,
+        &opts_odd, false, None, &cancel, &mut |_, _| {},
+    )
+    .expect("print odd");
+    let odd_pages = sample_pwg_raster_rgb(&fs::read(p.last_spool_file()).unwrap(), center).unwrap();
+    assert_eq!(
+        odd_pages.iter().map(|(_, s)| classify_rgb(s[0])).collect::<Vec<_>>(),
+        vec![PageColor::Red, PageColor::Blue]
+    );
+
+    // Even => [Green, Yellow]
+    let mut opts_even = opts_odd.clone();
+    opts_even.page_subset = imprint::cups::PageSubset::Even;
+    imprint::pdf::print_pdf_document(
+        &p.uri, None, Some(&details), &doc, Some(&pdf_path), "even.pdf", false,
+        &opts_even, false, None, &cancel, &mut |_, _| {},
+    )
+    .expect("print even");
+    let even_pages =
+        sample_pwg_raster_rgb(&fs::read(p.last_spool_file()).unwrap(), center).unwrap();
+    assert_eq!(
+        even_pages.iter().map(|(_, s)| classify_rgb(s[0])).collect::<Vec<_>>(),
+        vec![PageColor::Green, PageColor::Yellow]
+    );
+
+    // Reverse => [Yellow, Blue, Green, Red]
+    let mut opts_rev = opts_odd.clone();
+    opts_rev.page_subset = imprint::cups::PageSubset::All;
+    opts_rev.reverse_order = true;
+    imprint::pdf::print_pdf_document(
+        &p.uri, None, Some(&details), &doc, Some(&pdf_path), "reverse.pdf", false,
+        &opts_rev, false, None, &cancel, &mut |_, _| {},
+    )
+    .expect("print reverse");
+    let rev_pages = sample_pwg_raster_rgb(&fs::read(p.last_spool_file()).unwrap(), center).unwrap();
+    assert_eq!(
+        rev_pages.iter().map(|(_, s)| classify_rgb(s[0])).collect::<Vec<_>>(),
+        vec![
+            PageColor::Yellow,
+            PageColor::Blue,
+            PageColor::Green,
+            PageColor::Red,
+        ]
+    );
+
+    // Reverse + 2-up => sheet-level reverse: [[p3, p4], [p1, p2]]
+    let mut opts_combo = opts_rev;
+    opts_combo.pages_per_sheet = imprint::cups::PagesPerSheet::Two;
+    imprint::pdf::print_pdf_document(
+        &p.uri, None, Some(&details), &doc, Some(&pdf_path), "rev-2up.pdf", false,
+        &opts_combo, false, None, &cancel, &mut |_, _| {},
+    )
+    .expect("print reverse+2up");
+    let combo_pages =
+        sample_pwg_raster_rgb(&fs::read(p.last_spool_file()).unwrap(), two_up_cells).unwrap();
+    assert_eq!(combo_pages.len(), 2);
+    assert_eq!(
+        [classify_rgb(combo_pages[0].1[0]), classify_rgb(combo_pages[0].1[1])],
+        [PageColor::Blue, PageColor::Yellow]
+    );
+    assert_eq!(
+        [classify_rgb(combo_pages[1].1[0]), classify_rgb(combo_pages[1].1[1])],
+        [PageColor::Red, PageColor::Green]
+    );
+}
+
+#[test]
+fn cli_probe_json_and_print_pdf_layout_flags_dry_run() {
+    if !mock_available() {
+        return;
+    }
+    let p = MockPrinter::start(Kind::BorderlessTrays);
+    let json = run_ok(imprint(&["--probe", &p.uri, "--json"]));
+    for needle in [
+        "\"media_sources\"",
+        "\"media_source_default\"",
+        "\"supports_borderless\": true",
+        "\"margins_mm100\"",
+        "\"photo\"",
+        "\"rear\"",
+    ] {
+        assert!(json.contains(needle), "missing {needle} in JSON:\n{json}");
+    }
+
+    let pdf_path = write_color_4p_pdf(&p.dir.join("color-4p.pdf"));
+    let out = run_ok(imprint(&[
+        "--print-pdf",
+        &p.uri,
+        pdf_path.to_str().unwrap(),
+        "--media-source",
+        "photo",
+        "--borderless",
+        "--nup",
+        "2",
+        "--page-set",
+        "odd",
+        "--reverse",
+        "--dry-run",
+    ]));
+    assert!(out.contains("Dry-run OK"), "{out}");
+    p.assert_nothing_spooled();
+}
+
+#[test]
+fn direct_pdf_rejects_imposition_and_forwards_media_source() {
+    if !mock_available() {
+        return;
+    }
+    let p = MockPrinter::start(Kind::PdfOnly);
+    let details = imprint::cups::probe_printer(&p.uri, None, 5000).expect("probe pdf-only");
+    let pdf_path = fixture("sample-3p.pdf");
+    let doc = Arc::new(Mutex::new(
+        imprint::pdf::PdfDocument::open(&pdf_path).expect("open sample-3p.pdf"),
+    ));
+    let cancel = AtomicBool::new(false);
+
+    for (label, tweak) in [
+        (
+            "2-up",
+            Box::new(|o: &mut imprint::cups::PrintJobOptions| {
+                o.pages_per_sheet = imprint::cups::PagesPerSheet::Two;
+            }) as Box<dyn Fn(&mut imprint::cups::PrintJobOptions)>,
+        ),
+        (
+            "odd",
+            Box::new(|o: &mut imprint::cups::PrintJobOptions| {
+                o.page_subset = imprint::cups::PageSubset::Odd;
+            }),
+        ),
+        (
+            "reverse",
+            Box::new(|o: &mut imprint::cups::PrintJobOptions| {
+                o.reverse_order = true;
+            }),
+        ),
+    ] {
+        let mut opts = imprint::cups::PrintJobOptions::from_printer_details(&details);
+        tweak(&mut opts);
+        let err = imprint::pdf::print_pdf_document(
+            &p.uri, None, Some(&details), &doc, Some(&pdf_path), "reject.pdf", false,
+            &opts, false, None, &cancel, &mut |_, _| {},
+        )
+        .expect_err(&format!("direct PDF must reject {label}"));
+        let msg = err.to_string().to_lowercase();
+        assert!(
+            msg.contains("raster"),
+            "expected raster fallback error for {label}, got: {err}"
+        );
+    }
+
+    // Normal 1-up direct PDF forwards media-source and actual Letter dimensions via media-col.
+    let mut ok_opts = imprint::cups::PrintJobOptions::from_printer_details(&details);
+    ok_opts.media = Some("na_letter_8.5x11in".to_string());
+    ok_opts.media_source = Some("photo".to_string());
+    let summary = imprint::pdf::print_pdf_document(
+        &p.uri, None, Some(&details), &doc, Some(&pdf_path), "direct-tray.pdf", false,
+        &ok_opts, false, None, &cancel, &mut |_, _| {},
+    )
+    .expect("direct PDF should forward media-source");
+    assert_eq!(summary.result.document_format, "application/pdf");
+    let env = p.wait_job_env(1);
+    let media_col = env
+        .get("IPP_MEDIA_COL")
+        .unwrap_or_else(|| panic!("expected IPP_MEDIA_COL in env={env:?}"));
+    assert!(
+        media_col.contains("media-source=photo")
+            && media_col.contains("21590")
+            && media_col.contains("27940")
+            && !media_col.contains("21000")
+            && !media_col.contains("29700"),
+        "expected media-source=photo and Letter dims (21590x27940) in IPP_MEDIA_COL={media_col:?}"
     );
 }

@@ -64,9 +64,16 @@ typedef struct {
     char *print_quality_default;
     char *media_types;
     char *media_type_default;
+    char *media_sources;        /* CSV of media-source-supported */
+    char *media_source_default; /* media-source-default or media-col-default.media-source */
     char *media_supported;
     char *media_ready;
     char *media_default;
+    int margin_top_mm100;       /* non-borderless hardware margin in 1/100 mm (-1 if unreported) */
+    int margin_bottom_mm100;
+    int margin_left_mm100;
+    int margin_right_mm100;
+    int supports_borderless;    /* 1 iff all 4 media-{top,bottom,left,right}-margin-supported contain 0 */
     char *pwg_raster_types;
     int copies_max;
     int supports_create_job;
@@ -80,6 +87,8 @@ typedef struct {
 typedef struct {
     const char *media_name;     /* NULL or empty = auto/default */
     const char *media_type;     /* NULL or empty = printer default */
+    const char *media_source;   /* NULL or empty = omit */
+    int borderless;             /* 1 = request 0 margins via media-col; 0 = omit margin override */
     const char *color_mode;     /* NULL or empty = auto/default */
     const char *sides;          /* NULL or empty = "one-sided" */
     int print_quality;          /* 0 = normal (4); 3=draft, 4=normal, 5=high */

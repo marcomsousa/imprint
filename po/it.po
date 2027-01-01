@@ -640,3 +640,119 @@ msgid "{count} sheet"
 msgid_plural "{count} sheets"
 msgstr[0] "{count} foglio"
 msgstr[1] "{count} fogli"
+
+msgid "Page Set"
+msgstr "Insieme di pagine"
+
+msgid "Odd Pages Only"
+msgstr "Solo pagine dispari"
+
+msgid "Even Pages Only"
+msgstr "Solo pagine pari"
+
+msgid "Reverse Order"
+msgstr "Ordine inverso"
+
+msgid "Print pages from last to first"
+msgstr "Stampa le pagine dall’ultima alla prima"
+
+msgid "Paper Tray"
+msgstr "Vassoio carta"
+
+msgid "Paper Trays"
+msgstr "Vassoi carta"
+
+msgid "Borderless"
+msgstr "Senza bordi"
+
+msgid "Print to the edge of the paper"
+msgstr "Stampa fino al bordo del foglio"
+
+msgid "Supported"
+msgstr "Supportato"
+
+msgid "Pages per Sheet"
+msgstr "Pagine per foglio"
+
+msgid "1 Page per Sheet"
+msgstr "1 pagina per foglio"
+
+msgid "2 Pages per Sheet"
+msgstr "2 pagine per foglio"
+
+msgid "4 Pages per Sheet"
+msgstr "4 pagine per foglio"
+
+msgid "Sheet {pos} of {total} (PDF p. {pages})"
+msgstr "Foglio {pos} di {total} (PDF pag. {pages})"
+
+msgid "Print ({count} sheet)"
+msgid_plural "Print ({count} sheets)"
+msgstr[0] "Stampa ({count} foglio)"
+msgstr[1] "Stampa ({count} fogli)"
+
+msgid "No pages match the selected filter."
+msgstr "Nessuna pagina corrisponde al filtro selezionato."
+
+msgid "Main Tray"
+msgstr "Vassoio principale"
+
+msgid "Alternate Tray"
+msgstr "Vassoio alternativo"
+
+msgid "Manual Feed"
+msgstr "Alimentazione manuale"
+
+msgid "Photo Tray"
+msgstr "Vassoio fotografico"
+
+msgid "Rear Feed"
+msgstr "Alimentazione posteriore"
+
+msgid "Top Tray"
+msgstr "Vassoio superiore"
+
+msgid "Middle Tray"
+msgstr "Vassoio intermedio"
+
+msgid "Bottom Tray"
+msgstr "Vassoio inferiore"
+
+msgid "Side Tray"
+msgstr "Vassoio laterale"
+
+msgid "Left Tray"
+msgstr "Vassoio sinistro"
+
+msgid "Right Tray"
+msgstr "Vassoio destro"
+
+msgid "Center Tray"
+msgstr "Vassoio centrale"
+
+msgid "Bypass Tray"
+msgstr "Vassoio bypass"
+
+msgid "Large Capacity Tray"
+msgstr "Vassoio ad alta capacità"
+
+msgid "Main Roll"
+msgstr "Rotolo principale"
+
+msgid "Alternate Roll"
+msgstr "Rotolo alternativo"
+
+msgid "Disc Tray"
+msgstr "Vassoio dischi"
+
+msgid "Hagaki Tray"
+msgstr "Vassoio Hagaki"
+
+msgid "Envelope Feeder"
+msgstr "Alimentatore buste"
+
+msgid "Tray {n}"
+msgstr "Vassoio {n}"
+
+msgid "Roll {n}"
+msgstr "Rotolo {n}"

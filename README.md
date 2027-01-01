@@ -78,6 +78,10 @@ flatpak run io.github.marcomsousa.Imprint --print-pdf 192.168.1.50 /path/to/docu
 
 Imprint is built with **Rust**, **GTK4**, and **Libadwaita**, bundling **libcups 3.0** for direct DNS-SD/mDNS discovery and driverless IPP/IPPS printing (streaming `application/pdf`, PWG Raster, or Apple Raster URF), **Poppler** (`poppler-glib`) for PDF rendering and password unlocking, and **Cairo** for vector diagnostic test pages — without depending on a host CUPS daemon or legacy PPD drivers.
 
+## Learn More
+
+For a technical walkthrough of how Imprint discovers printers and prints over IPP/IPPS from a Flatpak sandbox without CUPS or vendor drivers, read the deep-dive: [Imprint, driverless network printing on Linux](https://www.gaap.dev/posts/imprint-linux-app/).
+
 ## Building from Source
 
 Requires `org.flatpak.Builder`, `org.gnome.Platform//51`, `org.gnome.Sdk//51`, and `org.freedesktop.Sdk.Extension.rust-stable//26.08`:

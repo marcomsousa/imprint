@@ -55,12 +55,12 @@
       <li xml:lang="de">PDF-Druck mit Live-Druckvorschau (Seitennavigation, scharfer Zoom, Verschieben per Ziehen, Graustufenvorschau, Tastenkürzel und Entsperren passwortgeschützter PDFs)</li>
       <li xml:lang="it">Stampa PDF con anteprima interattiva in tempo reale (navigazione pagine, zoom nitido, trascinamento, anteprima in scala di grigi, scorciatoie da tastiera e sblocco di PDF protetti da password)</li>
 
-      <li>Full job and printer options including copies, custom page ranges, color mode, two-sided printing, paper size, media type, print quality, resolution, orientation, and scaling</li>
-      <li xml:lang="es">Opciones completas de impresión: copias, intervalos de páginas, modo de color, impresión a doble cara, tamaño y tipo de papel, calidad, resolución, orientación y escala</li>
-      <li xml:lang="pt">Opções completas de impressão: cópias, intervalos de páginas, modo de cor, impressão frente e verso, tamanho e tipo de papel, qualidade, resolução, orientação e escala</li>
-      <li xml:lang="fr">Options d’impression complètes : copies, plages de pages, mode couleur, recto verso, format et type de papier, qualité, résolution, orientation et mise à l’échelle</li>
-      <li xml:lang="de">Umfassende Druckoptionen: Kopien, benutzerdefinierte Seitenbereiche, Farbmodus, beidseitiger Druck, Papierformat und -typ, Qualität, Auflösung, Ausrichtung und Skalierung</li>
-      <li xml:lang="it">Opzioni complete di stampa: copie, intervalli di pagine, modalità colore, stampa fronte-retro, formato e tipo di carta, qualità, risoluzione, orientamento e ridimensionamento</li>
+      <li>Full job and printer options including copies, custom page ranges, odd/even pages, reverse order, pages per sheet (2-up/4-up), color mode, two-sided printing, paper size, paper tray, media type, borderless printing, print quality, resolution, orientation, and scaling</li>
+      <li xml:lang="es">Opciones completas de impresión: copias, intervalos de páginas, páginas impares o pares, orden inverso, páginas por hoja (2 o 4), modo de color, impresión a doble cara, tamaño de papel, bandeja de papel, tipo de papel, impresión sin bordes, calidad, resolución, orientación y escala</li>
+      <li xml:lang="pt">Opções completas de impressão: cópias, intervalos de páginas, páginas ímpares ou pares, ordem inversa, páginas por folha (2 ou 4), modo de cor, impressão frente e verso, tamanho de papel, bandeja de papel, tipo de papel, impressão sem margens, qualidade, resolução, orientação e escala</li>
+      <li xml:lang="fr">Options d’impression complètes : copies, plages de pages, pages impaires ou paires, ordre inversé, pages par feuille (2 ou 4), mode couleur, recto verso, format de papier, bac papier, type de papier, impression sans bordure, qualité, résolution, orientation et mise à l’échelle</li>
+      <li xml:lang="de">Umfassende Druckoptionen: Kopien, benutzerdefinierte Seitenbereiche, ungerade/gerade Seiten, umgekehrte Reihenfolge, Seiten pro Blatt (2-fach/4-fach), Farbmodus, beidseitiger Druck, Papierformat, Papierfach, Medientyp, randloser Druck, Qualität, Auflösung, Ausrichtung und Skalierung</li>
+      <li xml:lang="it">Opzioni complete di stampa: copie, intervalli di pagine, pagine dispari o pari, ordine inverso, pagine per foglio (2 o 4), modalità colore, stampa fronte-retro, formato carta, vassoio carta, tipo di carta, stampa senza bordi, qualità, risoluzione, orientamento e ridimensionamento</li>
 
       <li>Built-in diagnostic Test Print page to check alignment, colors, and ink health</li>
       <li xml:lang="es">Página de prueba de diagnóstico integrada para comprobar alineación, colores y estado de la tinta</li>
@@ -105,7 +105,7 @@
       <caption xml:lang="fr">Fenêtre principale affichant l’état de l’imprimante, les niveaux d’encre et les capacités IPP</caption>
       <caption xml:lang="de">Hauptfenster mit Live-Druckerstatus, Tintenständen und IPP-Funktionen</caption>
       <caption xml:lang="it">Finestra principale con stato della stampante, livelli di inchiostro e funzionalità IPP</caption>
-      <image>https://raw.githubusercontent.com/marcomsousa/imprint/5a61113c0d07e18306738db0240ef340af08e948/data/screenshots/main-window.png</image>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/ca4d525412b91e9ffd12dd104d8bb8aedde1fb59/data/screenshots/main-window.png</image>
     </screenshot>
     <screenshot>
       <caption>Interactive PDF Print Preview with dynamic IPP printer options</caption>
@@ -114,16 +114,16 @@
       <caption xml:lang="fr">Aperçu avant impression PDF interactif avec options d’imprimante IPP dynamiques</caption>
       <caption xml:lang="de">Interaktive PDF-Druckvorschau mit dynamischen IPP-Druckeroptionen</caption>
       <caption xml:lang="it">Anteprima di stampa PDF interattiva con opzioni dinamiche della stampante IPP</caption>
-      <image>https://raw.githubusercontent.com/marcomsousa/imprint/5a61113c0d07e18306738db0240ef340af08e948/data/screenshots/print-preview.png</image>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/ca4d525412b91e9ffd12dd104d8bb8aedde1fb59/data/screenshots/print-preview.png</image>
     </screenshot>
     <screenshot>
-      <caption>Ink levels and driverless IPP capabilities in dark style</caption>
-      <caption xml:lang="es">Niveles de tinta y capacidades IPP sin controladores en modo oscuro</caption>
-      <caption xml:lang="pt">Níveis de tinta e capacidades IPP sem drivers em modo escuro</caption>
-      <caption xml:lang="fr">Niveaux d’encre et capacités IPP sans pilote en mode sombre</caption>
-      <caption xml:lang="de">Tintenstände und treiberlose IPP-Funktionen im dunklen Stil</caption>
-      <caption xml:lang="it">Livelli di inchiostro e funzionalità IPP senza driver in stile scuro</caption>
-      <image>https://raw.githubusercontent.com/marcomsousa/imprint/5a61113c0d07e18306738db0240ef340af08e948/data/screenshots/ipp-capabilities.png</image>
+      <caption>Driverless IPP capabilities in dark style</caption>
+      <caption xml:lang="es">Capacidades IPP sin controladores en modo oscuro</caption>
+      <caption xml:lang="pt">Capacidades IPP sem drivers em modo escuro</caption>
+      <caption xml:lang="fr">Capacités IPP sans pilote en mode sombre</caption>
+      <caption xml:lang="de">Treiberlose IPP-Funktionen im dunklen Stil</caption>
+      <caption xml:lang="it">Funzionalità IPP senza driver in stile scuro</caption>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/ca4d525412b91e9ffd12dd104d8bb8aedde1fb59/data/screenshots/ipp-capabilities.png</image>
     </screenshot>
   </screenshots>
 
@@ -145,6 +145,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.7.0" date="2027-01-01">
+      <description>
+        <p>Added paper tray selection, borderless printing with hardware margin awareness, N-up layouts (2-up/4-up), odd/even page filtering, and reverse page order across Print Preview, diagnostics, and CLI (--media-source, --borderless, --nup, --page-set, --reverse), along with refreshed light and dark screenshots, improved Flathub keywords, updated translations, and CI/dependency updates.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-27">
       <description>
         <p>Added incremental raster streaming with mid-job cancellation, responsive HiDPI Print Preview with physical duplex sheet counts, refreshed wireless and CMYK app icons, Italian translation and localized store metadata (es, pt, fr, de, it), improved duplex/direct-PDF/multi-queue handling, and new CLI flags (--help, --version, --identify, and --json).</p>

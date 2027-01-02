@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2027-01-02
+
+### Fixed
+- **Landscape sheet orientation in Print Preview and raster output:** Oriented the sheet itself to landscape with upright PDF pages instead of rotating pages sideways inside a portrait sheet, mapping physical margins across `-90°` CCW rotation and handling anisotropic DPI and square media cleanly (`csrc/pdf_shim.c`, `src/pdf.rs`, `tests/mock_ipp.rs`, `tests/ui_headless.rs`) (#50).
+- **Print Preview dialog header:** Removed the duplicate window close (`×`) button from the `AdwDialog` header bar (`header.set_show_end_title_buttons(false)`) alongside Cancel and Print (#51).
+
+### Changed
+- **Flathub Quality Guidelines polish (icon, branding & screenshots):** Refined the scalable app icon footprint and dark-background contrast, switched primary branding colors to coral/terracotta (`#e67e6e` light / `#7f2c22` dark), and refreshed all three light/dark screenshots (`main-window.png`, `print-preview.png`, `ipp-capabilities.png`) with default `:close` window controls, Mutter-style drop shadows and rounded corners, realistic demo content, updated captions across all languages, and pinned AppStream image URLs to commit `b8ccd2c7e5fb6339c260bbccdbfa2156a57a4c07` (#51).
+
 ## [0.7.0] - 2027-01-01
 
 ### Added
@@ -147,7 +156,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Headless CLI verification modes**: `--discover-cli` and `--probe <uri>`.
 - Local offline Flatpak development manifest (`io.github.marcomsousa.Imprint.yml`) and deterministic Cargo vendor source generator (`build-aux/gen-cargo-sources.py`).
 
-[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/marcomsousa/imprint/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/marcomsousa/imprint/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/marcomsousa/imprint/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/marcomsousa/imprint/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/marcomsousa/imprint/compare/v0.5.1...v0.5.2

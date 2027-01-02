@@ -305,6 +305,7 @@ fn present_print_dialog(
 
     let total_pdf_pages_str = total_pdf_pages.to_string();
     let header = adw::HeaderBar::new();
+    header.set_show_end_title_buttons(false);
     let title_widget = adw::WindowTitle::builder()
         .title(&display_title)
         .subtitle(ntr_fmt(

@@ -105,7 +105,7 @@
       <caption xml:lang="fr">Fenêtre principale affichant l’état de l’imprimante et les niveaux d’encre</caption>
       <caption xml:lang="de">Hauptfenster mit Live-Druckerstatus und Tintenständen</caption>
       <caption xml:lang="it">Finestra principale con stato della stampante e livelli di inchiostro</caption>
-      <image>https://raw.githubusercontent.com/marcomsousa/imprint/ca4d525412b91e9ffd12dd104d8bb8aedde1fb59/data/screenshots/main-window.png</image>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/b8ccd2c7e5fb6339c260bbccdbfa2156a57a4c07/data/screenshots/main-window.png</image>
     </screenshot>
     <screenshot>
       <caption>Interactive PDF Print Preview with dynamic IPP printer options</caption>
@@ -114,7 +114,7 @@
       <caption xml:lang="fr">Aperçu avant impression PDF interactif avec options d’imprimante IPP dynamiques</caption>
       <caption xml:lang="de">Interaktive PDF-Druckvorschau mit dynamischen IPP-Druckeroptionen</caption>
       <caption xml:lang="it">Anteprima di stampa PDF interattiva con opzioni dinamiche della stampante IPP</caption>
-      <image>https://raw.githubusercontent.com/marcomsousa/imprint/ca4d525412b91e9ffd12dd104d8bb8aedde1fb59/data/screenshots/print-preview.png</image>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/b8ccd2c7e5fb6339c260bbccdbfa2156a57a4c07/data/screenshots/print-preview.png</image>
     </screenshot>
     <screenshot>
       <caption>Driverless IPP capabilities in dark style</caption>
@@ -123,7 +123,7 @@
       <caption xml:lang="fr">Capacités IPP sans pilote en mode sombre</caption>
       <caption xml:lang="de">Treiberlose IPP-Funktionen im dunklen Stil</caption>
       <caption xml:lang="it">Funzionalità IPP senza driver in stile scuro</caption>
-      <image>https://raw.githubusercontent.com/marcomsousa/imprint/ca4d525412b91e9ffd12dd104d8bb8aedde1fb59/data/screenshots/ipp-capabilities.png</image>
+      <image>https://raw.githubusercontent.com/marcomsousa/imprint/b8ccd2c7e5fb6339c260bbccdbfa2156a57a4c07/data/screenshots/ipp-capabilities.png</image>
     </screenshot>
   </screenshots>
 
@@ -145,6 +145,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.7.1" date="2027-01-02">
+      <description>
+        <p>Fixed Landscape sheet orientation in Print Preview and raster printing so sheets rotate to landscape with upright pages, removed the duplicate close button in the Print Preview dialog header, and polished the app icon, branding colors, and light/dark screenshots for Flathub Quality Guidelines.</p>
+      </description>
+    </release>
     <release version="0.7.0" date="2027-01-01">
       <description>
         <p>Added paper tray selection, borderless printing with hardware margin awareness, N-up layouts (2-up/4-up), odd/even page filtering, and reverse page order across Print Preview, diagnostics, and CLI (--media-source, --borderless, --nup, --page-set, --reverse), along with refreshed light and dark screenshots, improved Flathub keywords, updated translations, and CI/dependency updates.</p>

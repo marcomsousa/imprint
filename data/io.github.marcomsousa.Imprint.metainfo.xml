@@ -99,12 +99,12 @@
 
   <screenshots>
     <screenshot type="default">
-      <caption>Main window showing live printer status, ink levels, and IPP capabilities</caption>
-      <caption xml:lang="es">Ventana principal con estado de la impresora en tiempo real, niveles de tinta y capacidades IPP</caption>
-      <caption xml:lang="pt">Janela principal com estado da impressora em tempo real, níveis de tinta e capacidades IPP</caption>
-      <caption xml:lang="fr">Fenêtre principale affichant l’état de l’imprimante, les niveaux d’encre et les capacités IPP</caption>
-      <caption xml:lang="de">Hauptfenster mit Live-Druckerstatus, Tintenständen und IPP-Funktionen</caption>
-      <caption xml:lang="it">Finestra principale con stato della stampante, livelli di inchiostro e funzionalità IPP</caption>
+      <caption>Main window showing live printer status and ink levels</caption>
+      <caption xml:lang="es">Ventana principal con estado de la impresora en tiempo real y niveles de tinta</caption>
+      <caption xml:lang="pt">Janela principal com estado da impressora em tempo real e níveis de tinta</caption>
+      <caption xml:lang="fr">Fenêtre principale affichant l’état de l’imprimante et les niveaux d’encre</caption>
+      <caption xml:lang="de">Hauptfenster mit Live-Druckerstatus und Tintenständen</caption>
+      <caption xml:lang="it">Finestra principale con stato della stampante e livelli di inchiostro</caption>
       <image>https://raw.githubusercontent.com/marcomsousa/imprint/ca4d525412b91e9ffd12dd104d8bb8aedde1fb59/data/screenshots/main-window.png</image>
     </screenshot>
     <screenshot>
@@ -138,8 +138,8 @@
   <url type="vcs-browser">https://github.com/marcomsousa/imprint</url>
 
   <branding>
-    <color type="primary" scheme_preference="light">#3584e4</color>
-    <color type="primary" scheme_preference="dark">#1c71d8</color>
+    <color type="primary" scheme_preference="light">#e67e6e</color>
+    <color type="primary" scheme_preference="dark">#7f2c22</color>
   </branding>
 
   <content_rating type="oars-1.1" />
